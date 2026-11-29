@@ -7,11 +7,11 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style id="app-critical-paint">html{background:#287fbd;color-scheme:light dark;}body{margin:0;background:#287fbd;color:rgba(255,255,255,.92);}</style>
 <title>Météo</title>
-<script src="assets/js/app-config.js?v=20261117-cours-airy1"></script>
-<script src="assets/js/ios-pwa-content-clearance.js?v=20261117-cours-airy1"></script>
-<script src="assets/js/auth-guard.js?v=20261117-cours-airy1"></script>
+<script src="assets/js/app-config.js?v=20261117-cours-airy-prod1"></script>
+<script src="assets/js/ios-pwa-content-clearance.js?v=20261128-headerfix-prod1"></script>
+<script src="assets/js/auth-guard.js?v=20261117-cours-airy-prod1"></script>
   <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="assets/css/pages/meteo.css?v=20261117-cours-airy1">
+  <link rel="stylesheet" href="assets/css/pages/meteo.css?v=20261128-vigilance-button-prod1">
 </head>
 <body class="fullscreen-weather" data-ambiance="sun">
   <div class="weather-stage" aria-hidden="true">
@@ -41,103 +41,75 @@
           <p class="temperature" id="temperature">--</p>
           <span class="degree">°</span>
         </div>
-        <div class="hero-icon" id="heroIcon" aria-hidden="true"></div>
         <h2 class="city-name" id="cityName">Brienne-le-Château</h2>
         <div class="hero-meta">
           <span id="localTime">Europe/Paris</span>
         </div>
         <p class="description" id="description">Chargement de la météo locale</p>
+        <div class="hero-icon" id="heroIcon" aria-hidden="true"></div>
         <p class="app-error" id="errorBox"></p>
       </div>
     </section>
 
     <section class="cards" aria-label="Informations météo détaillées">
-      <article class="glass-card" style="--delay: 80ms">
+      <article class="glass-card overview-card" style="--delay: 80ms">
         <div class="card-header">
           <p class="eyebrow">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M4 9h9a3 3 0 1 0-3-3"></path>
               <path d="M3 15h13a3 3 0 1 1-3 3"></path>
             </svg>
-            Conditions
+            Aujourd’hui
           </p>
           <span class="updated" id="updatedAt">Mise à jour...</span>
         </div>
-        <div class="metrics-grid">
-          <div class="metric">
-            <p class="metric-label">Vent</p>
-            <div class="metric-value"><span id="windSpeed">--</span><span class="metric-unit">km/h</span></div>
+        <div class="today-main">
+          <div class="today-current">
+            <div class="today-icon" id="todayIcon" aria-hidden="true"></div>
+            <div class="today-temp" id="todayTemperature">--°</div>
           </div>
-          <div class="metric">
-            <p class="metric-label">Rafales</p>
-            <div class="metric-value"><span id="windGust">--</span><span class="metric-unit">km/h</span></div>
-          </div>
-          <div class="metric">
-            <p class="metric-label">Probabilité pluie</p>
-            <div class="metric-value"><span id="rainChance">--</span><span class="metric-unit">%</span></div>
-          </div>
-          <div class="metric">
-            <p class="metric-label">Cumul pluie</p>
-            <div class="metric-value"><span id="rainAmount">--</span><span class="metric-unit">mm</span></div>
-          </div>
-        </div>
-      </article>
-
-      <article class="glass-card vigilance-card" id="vigilanceCard" style="--delay: 180ms">
-        <div class="card-header">
-          <p class="eyebrow">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 3 3.7 18.4a1.7 1.7 0 0 0 1.5 2.6h13.6a1.7 1.7 0 0 0 1.5-2.6L12 3Z"></path>
-              <path d="M12 8v5"></path>
-              <path d="M12 17h.01"></path>
-            </svg>
-            Vigilance MeteoAlarm
-          </p>
-          <span class="updated" id="vigilanceBadge">Vert</span>
-        </div>
-        <div class="vigilance-panel">
-          <div class="vigilance-orb" aria-hidden="true"></div>
-          <div>
-            <h2 class="vigilance-level" id="vigilanceLevel">Vigilance verte</h2>
-            <p class="vigilance-phenomenon" id="vigilancePhenomenon">Aucun phénomène dangereux signalé pour l'Aube.</p>
+          <div class="metrics-grid">
+            <div class="metric">
+              <p class="metric-label">Vent</p>
+              <div class="metric-value"><span id="windSpeed">--</span><span class="metric-unit">km/h</span></div>
+            </div>
+            <div class="metric">
+              <p class="metric-label">Rafales</p>
+              <div class="metric-value"><span id="windGust">--</span><span class="metric-unit">km/h</span></div>
+            </div>
+            <div class="metric">
+              <p class="metric-label">Pluie</p>
+              <div class="metric-value"><span id="rainChance">--</span><span class="metric-unit">%</span></div>
+            </div>
           </div>
         </div>
-        <div class="vigilance-details">
-          <div class="vigilance-detail">
-            <p class="vigilance-detail-label">Période</p>
-            <p class="vigilance-detail-value" id="vigilancePeriod">Aucune alerte active</p>
-          </div>
-          <div class="vigilance-detail">
-            <p class="vigilance-detail-label">Mise à jour</p>
-            <p class="vigilance-detail-value" id="vigilanceUpdated">En attente</p>
+        <div class="nowcast-compact">
+          <div class="nowcast-copy">
+            <p class="rain-chart-title">Risque de pluie</p>
+            <h2 class="nowcast-summary" id="nowcastSummary">Analyse en cours…</h2>
+            <div class="rain-chart" id="rainChart" role="img" aria-label="Prévision du risque de pluie pour les trois prochaines heures"></div>
+            <div class="rain-chart-labels" aria-hidden="true">
+              <span>Maintenant</span>
+              <span>+1 h</span>
+              <span>+2 h</span>
+              <span>+3 h</span>
+            </div>
+            <p class="nowcast-detail" id="nowcastDetail">Prévision locale haute résolution</p>
           </div>
         </div>
-        <div class="vigilance-scale" aria-label="Échelle de vigilance">
-          <span class="vigilance-scale-green active" data-vigilance-level="green"></span>
-          <span class="vigilance-scale-yellow" data-vigilance-level="yellow"></span>
-          <span class="vigilance-scale-orange" data-vigilance-level="orange"></span>
-          <span class="vigilance-scale-red" data-vigilance-level="red"></span>
-        </div>
+        <button class="vigilance-strip" id="vigilanceCard" type="button" aria-label="Ouvrir le bulletin de vigilance Météo-France pour l'Aube">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3 3.7 18.4a1.7 1.7 0 0 0 1.5 2.6h13.6a1.7 1.7 0 0 0 1.5-2.6L12 3Z"></path>
+            <path d="M12 8v5"></path>
+            <path d="M12 17h.01"></path>
+          </svg>
+          <strong id="vigilanceBadge">VIGILANCE VERTE</strong>
+          <span id="vigilancePhenomenon">Aucun phénomène dangereux signalé</span>
+        </button>
         <p class="vigilance-source">Source : <a href="https://meteoalarm.org" target="_blank" rel="noopener">MeteoAlarm / EUMETNET</a> · Aube</p>
       </article>
 
-      <article class="glass-card forecast-card" style="--delay: 280ms">
-        <div class="card-header">
-          <p class="eyebrow">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M8 2v4"></path>
-              <path d="M16 2v4"></path>
-              <path d="M3 10h18"></path>
-              <rect x="3" y="4" width="18" height="18" rx="4"></rect>
-            </svg>
-            Prévisions 3 jours
-          </p>
-          <span class="updated">Open-Meteo</span>
-        </div>
-        <div class="daily-grid" id="dailyForecast" aria-live="polite"></div>
-      </article>
-
-      <article class="glass-card hourly-card" style="--delay: 380ms">
+      <article class="glass-card forecast-card unified-forecast-card" style="--delay: 180ms">
         <div class="card-header">
           <p class="eyebrow">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -149,13 +121,27 @@
           <span class="updated">24 prochaines heures</span>
         </div>
         <div class="hourly-strip" id="hourlyForecast" aria-live="polite"></div>
+        <div class="forecast-divider"></div>
+        <div class="subsection-header">
+          <p class="section-label">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M8 2v4"></path>
+              <path d="M16 2v4"></path>
+              <path d="M3 10h18"></path>
+              <rect x="3" y="4" width="18" height="18" rx="4"></rect>
+            </svg>
+            Prévisions 3 jours
+          </p>
+          <span class="updated" id="forecastSource">Open-Meteo</span>
+        </div>
+        <div class="daily-grid" id="dailyForecast" aria-live="polite"></div>
       </article>
     </section>
 
-    <p class="footer-note">Données météorologiques fourni par Open-Meteo</p>
+    <p class="footer-note">Données météorologiques fournies par Open-Meteo</p>
   </main>
 
-  <script src="./vigilance-data.js?v=20261117-cours-airy1"></script>
-  <script src="assets/js/pages/meteo.js?v=20261117-cours-airy1"></script>
+  <script src="./vigilance-data.js?v=20261117-cours-airy-prod1"></script>
+  <script src="assets/js/pages/meteo.js?v=20261128-vigilance-button-prod1"></script>
 </body>
 </html>

@@ -7,6 +7,16 @@
       city: "Brienne-le-Château"
     };
 
+    const WEATHER_REFRESH_INTERVAL = 15 * 60 * 1000;
+    const WEATHER_CACHE_KEY = "meteo_brienne_v3";
+    const WEATHER_CACHE_MAX_AGE = 6 * 60 * 60 * 1000;
+    const WEATHER_STALE_CACHE_MAX_AGE = 24 * 60 * 60 * 1000;
+    const CONSENSUS_MODELS = ["meteofrance_seamless", "icon_seamless", "ecmwf_ifs025"];
+
+    let weatherRequest = null;
+    let hasWeatherData = false;
+    let staleWeatherData = null;
+
     const WEATHER_LABELS = new Map([
       [0, "Ciel dégagé"],
       [1, "Principalement clair"],
@@ -45,17 +55,25 @@
       initializeAnimations();
       initializeInteractions();
       renderVigilance(window.METEOALARM_VIGILANCE);
+      renderCachedWeather();
       loadWeather();
+      setInterval(loadWeather, WEATHER_REFRESH_INTERVAL);
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") loadWeather();
+      });
+
+      window.addEventListener("online", loadWeather);
     });
 
     function cacheElements() {
       const ids = [
         "app", "temperature", "heroIcon", "cityName", "description",
-        "localTime", "updatedAt", "windSpeed",
-        "windGust", "rainChance", "rainAmount",
+        "localTime", "updatedAt", "windSpeed", "todayTemperature", "todayIcon",
+        "windGust", "rainChance",
         "dailyForecast", "hourlyForecast", "errorBox", "cloudField", "rainField",
-        "snowField", "starField", "backButton", "vigilanceCard", "vigilanceBadge",
-        "vigilanceLevel", "vigilancePhenomenon", "vigilancePeriod", "vigilanceUpdated"
+        "snowField", "starField", "backButton", "vigilanceCard", "vigilanceBadge", "forecastSource",
+        "vigilancePhenomenon", "nowcastSummary", "nowcastDetail", "rainChart"
       ];
 
       ids.forEach((id) => {
@@ -71,6 +89,10 @@
         }
 
         window.location.href = "./";
+      });
+
+      elements.vigilanceCard.addEventListener("click", () => {
+        window.location.assign("https://vigilance.meteofrance.fr/fr/aube");
       });
     }
 
@@ -90,15 +112,9 @@
       const level = levels[current.level];
 
       elements.vigilanceCard.style.setProperty("--vigilance-rgb", level.rgb);
-      elements.vigilanceBadge.textContent = level.label;
-      elements.vigilanceLevel.textContent = level.title;
+      elements.vigilanceCard.dataset.level = current.level;
+      elements.vigilanceBadge.textContent = "VIGILANCE " + level.label.toUpperCase();
       elements.vigilancePhenomenon.textContent = current.phenomenon;
-      elements.vigilancePeriod.textContent = current.period;
-      elements.vigilanceUpdated.textContent = current.updatedAt;
-
-      document.querySelectorAll("[data-vigilance-level]").forEach((item) => {
-        item.classList.toggle("active", item.dataset.vigilanceLevel === current.level);
-      });
     }
 
     function initializeAnimations() {
@@ -111,18 +127,20 @@
 
     function buildClouds() {
       const cloudSpecs = [
-        { x: "-4%", y: "14%", w: 240, d: 54, o: 0.58, delay: -12, blur: 0.2 },
-        { x: "18%", y: "26%", w: 190, d: 46, o: 0.50, delay: -24, blur: 0.8 },
-        { x: "42%", y: "18%", w: 280, d: 66, o: 0.42, delay: -36, blur: 1.4 },
-        { x: "70%", y: "34%", w: 220, d: 58, o: 0.48, delay: -18, blur: 0.6 },
-        { x: "8%", y: "58%", w: 310, d: 74, o: 0.32, delay: -42, blur: 2.2 },
-        { x: "62%", y: "66%", w: 250, d: 62, o: 0.28, delay: -8, blur: 1.8 }
+        { x: "-8%", y: "10%", w: 58, d: 112, o: 0.18, delay: -19, blur: 2.4, depth: "far" },
+        { x: "24%", y: "18%", w: 76, d: 126, o: 0.16, delay: -72, blur: 2.8, depth: "far" },
+        { x: "68%", y: "28%", w: 68, d: 118, o: 0.17, delay: -41, blur: 2.2, depth: "far" },
+        { x: "4%", y: "34%", w: 92, d: 92, o: 0.24, delay: -58, blur: 1.1, depth: "mid" },
+        { x: "46%", y: "46%", w: 108, d: 104, o: 0.22, delay: -12, blur: 1.4, depth: "mid" },
+        { x: "76%", y: "58%", w: 86, d: 96, o: 0.21, delay: -77, blur: 1.0, depth: "mid" },
+        { x: "-3%", y: "68%", w: 118, d: 88, o: 0.20, delay: -36, blur: 0.7, depth: "near" },
+        { x: "58%", y: "78%", w: 102, d: 98, o: 0.19, delay: -64, blur: 0.8, depth: "near" }
       ];
 
       elements.cloudField.innerHTML = "";
-      cloudSpecs.forEach((spec, index) => {
+      cloudSpecs.forEach((spec) => {
         const cloud = document.createElement("span");
-        cloud.className = index > 2 ? "cloud dark" : "cloud";
+        cloud.className = `cloud cloud--${spec.depth}`;
         cloud.style.setProperty("--cloud-x", spec.x);
         cloud.style.setProperty("--cloud-y", spec.y);
         cloud.style.setProperty("--cloud-w", spec.w + "px");
@@ -170,16 +188,17 @@
 
     function buildStars() {
       elements.starField.innerHTML = "";
-      const count = 64;
+      const count = 96;
       for (let i = 0; i < count; i += 1) {
         const star = document.createElement("span");
-        const size = 1.2 + pseudoRandom(i + 3) * 2.3;
-        star.className = "star";
+        const brightness = pseudoRandom(i + 61);
+        const size = 0.7 + pseudoRandom(i + 3) * (brightness > 0.88 ? 2.8 : 1.6);
+        star.className = brightness > 0.88 ? "star bright" : "star";
         star.style.setProperty("--x", Math.round(pseudoRandom(i + 17) * 100) + "%");
         star.style.setProperty("--y", Math.round(pseudoRandom(i + 27) * 68 + 3) + "%");
         star.style.setProperty("--s", size.toFixed(1) + "px");
-        star.style.setProperty("--o", (0.34 + pseudoRandom(i + 33) * 0.58).toFixed(2));
-        star.style.setProperty("--d", (2.6 + pseudoRandom(i + 42) * 4.8).toFixed(2) + "s");
+        star.style.setProperty("--o", (0.28 + brightness * 0.68).toFixed(2));
+        star.style.setProperty("--d", (3.4 + pseudoRandom(i + 42) * 7.2).toFixed(2) + "s");
         star.style.setProperty("--delay", (-pseudoRandom(i + 53) * 5).toFixed(2) + "s");
         elements.starField.appendChild(star);
       }
@@ -191,13 +210,50 @@
     }
 
     async function loadWeather() {
+      if (weatherRequest) return weatherRequest;
+
+      weatherRequest = loadFreshWeather();
       try {
-        const data = await fetchWeather();
+        return await weatherRequest;
+      } finally {
+        weatherRequest = null;
+      }
+    }
+
+    async function loadFreshWeather() {
+      try {
+        const [data, consensus] = await Promise.all([
+          fetchWeather(),
+          fetchConsensus().catch((error) => {
+            console.warn("Comparaison des modèles indisponible", error);
+            return null;
+          })
+        ]);
+
+        data._fetchedAt = new Date().toISOString();
+        data.daily._consensus = buildDailyConsensus(consensus);
+        writeWeatherCache(data);
         renderWeather(data);
+        hasWeatherData = true;
+        staleWeatherData = data;
         elements.app.classList.remove("loading");
         elements.errorBox.classList.remove("visible");
       } catch (error) {
         console.error(error);
+        if (hasWeatherData) {
+          elements.errorBox.textContent = "Actualisation momentanément indisponible. La dernière prévision fiable reste affichée.";
+          elements.errorBox.classList.add("visible");
+          return;
+        }
+        if (staleWeatherData) {
+          renderWeather(staleWeatherData);
+          hasWeatherData = true;
+          elements.app.classList.remove("loading");
+          elements.errorBox.textContent = "Connexion momentanément indisponible. Dernière prévision enregistrée à " +
+            formatShortTime(staleWeatherData._fetchedAt || staleWeatherData.current?.time) + ".";
+          elements.errorBox.classList.add("visible");
+          return;
+        }
         renderFallbackState();
       }
     }
@@ -208,35 +264,55 @@
         longitude: WEATHER_CONFIG.longitude,
         timezone: WEATHER_CONFIG.timezone,
         forecast_days: "4",
+        forecast_minutely_15: "12",
         current: [
           "temperature_2m",
+          "apparent_temperature",
+          "relative_humidity_2m",
           "weather_code",
           "is_day",
           "wind_speed_10m",
           "wind_gusts_10m",
           "precipitation",
-          "rain"
+          "rain",
+          "snowfall"
+        ].join(","),
+        minutely_15: [
+          "temperature_2m",
+          "precipitation",
+          "rain",
+          "snowfall",
+          "weather_code",
+          "wind_speed_10m",
+          "wind_gusts_10m"
         ].join(","),
         hourly: [
           "temperature_2m",
+          "apparent_temperature",
+          "dew_point_2m",
           "weather_code",
           "is_day",
           "precipitation_probability",
           "precipitation",
-          "wind_speed_10m"
+          "snowfall",
+          "wind_speed_10m",
+          "wind_gusts_10m"
         ].join(","),
         daily: [
           "weather_code",
           "temperature_2m_max",
           "temperature_2m_min",
           "precipitation_sum",
-          "precipitation_probability_max"
+          "snowfall_sum",
+          "precipitation_probability_max",
+          "wind_gusts_10m_max"
         ].join(",")
       });
 
       const response = await fetch("https://api.open-meteo.com/v1/forecast?" + params.toString(), {
         method: "GET",
-        headers: { "Accept": "application/json" }
+        headers: { "Accept": "application/json" },
+        cache: "no-store"
       });
 
       if (!response.ok) {
@@ -246,55 +322,150 @@
       return response.json();
     }
 
+    async function fetchConsensus() {
+      const params = new URLSearchParams({
+        latitude: WEATHER_CONFIG.latitude,
+        longitude: WEATHER_CONFIG.longitude,
+        timezone: WEATHER_CONFIG.timezone,
+        forecast_days: "4",
+        models: CONSENSUS_MODELS.join(","),
+        daily: [
+          "weather_code",
+          "temperature_2m_max",
+          "temperature_2m_min",
+          "precipitation_sum"
+        ].join(",")
+      });
+
+      const response = await fetch("https://api.open-meteo.com/v1/forecast?" + params.toString(), {
+        headers: { "Accept": "application/json" },
+        cache: "no-store"
+      });
+
+      if (!response.ok) {
+        throw new Error("Comparaison météo indisponible " + response.status);
+      }
+
+      return response.json();
+    }
+
+    function buildDailyConsensus(data) {
+      if (!data || !data.daily || !Array.isArray(data.daily.time)) return [];
+
+      return data.daily.time.map((date, index) => {
+        const rainValues = CONSENSUS_MODELS
+          .map((model) => data.daily["precipitation_sum_" + model]?.[index])
+          .filter(Number.isFinite);
+        const maxTempValues = CONSENSUS_MODELS
+          .map((model) => data.daily["temperature_2m_max_" + model]?.[index])
+          .filter(Number.isFinite);
+        const minTempValues = CONSENSUS_MODELS
+          .map((model) => data.daily["temperature_2m_min_" + model]?.[index])
+          .filter(Number.isFinite);
+
+        if (rainValues.length < 2) return null;
+        return {
+          date,
+          modelCount: rainValues.length,
+          rainMin: Math.min(...rainValues),
+          rainMax: Math.max(...rainValues),
+          maxTempMin: maxTempValues.length ? Math.min(...maxTempValues) : null,
+          maxTempMax: maxTempValues.length ? Math.max(...maxTempValues) : null,
+          minTempMin: minTempValues.length ? Math.min(...minTempValues) : null,
+          minTempMax: minTempValues.length ? Math.max(...minTempValues) : null
+        };
+      });
+    }
+
+    function renderCachedWeather() {
+      try {
+        const cached = JSON.parse(localStorage.getItem(WEATHER_CACHE_KEY) || "null");
+        const fetchedAt = new Date(cached?._fetchedAt).getTime();
+        if (!cached?.current || !cached?.daily || !cached?.hourly || !Number.isFinite(fetchedAt)) return;
+        const age = Date.now() - fetchedAt;
+        if (age > WEATHER_STALE_CACHE_MAX_AGE) return;
+        staleWeatherData = cached;
+        if (age > WEATHER_CACHE_MAX_AGE) return;
+
+        renderWeather(cached);
+        hasWeatherData = true;
+        elements.app.classList.remove("loading");
+        elements.errorBox.textContent = "Dernière prévision enregistrée, actualisation en cours…";
+        elements.errorBox.classList.add("visible");
+      } catch (error) {
+        localStorage.removeItem(WEATHER_CACHE_KEY);
+      }
+    }
+
+    function writeWeatherCache(data) {
+      try {
+        localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify(data));
+      } catch (error) {}
+    }
+
     function renderWeather(data) {
+      elements.app.classList.remove("offline");
       const current = data.current;
       const daily = data.daily;
       const hourly = data.hourly;
       const currentHourIndex = findCurrentHourIndex(hourly.time, current.time);
       const rainProbability = getHourlyValue(hourly.precipitation_probability, currentHourIndex);
-      const todayRain = firstNumber(daily.precipitation_sum, 0);
       const weatherCode = current.weather_code;
       const isDay = current.is_day === 1;
       const ambiance = getAmbianceForWeather(weatherCode, isDay);
 
       applyWeatherAmbiance(weatherCode, isDay);
-      renderWeatherIcon(elements.heroIcon, ambiance);
+      const iconType = getWeatherIconType(weatherCode, isDay);
+      renderWeatherIcon(elements.heroIcon, iconType);
+      renderWeatherIcon(elements.todayIcon, iconType);
       updateMetaTheme(ambiance);
 
       elements.cityName.textContent = WEATHER_CONFIG.city;
       elements.temperature.textContent = roundNumber(current.temperature_2m);
+      elements.todayTemperature.textContent = formatSignedTemp(current.temperature_2m);
       elements.description.textContent = getWeatherDescription(weatherCode, isDay);
       elements.localTime.textContent = formatLocalTime(current.time);
-      elements.updatedAt.textContent = "Mis à jour " + formatShortTime(current.time);
+      elements.updatedAt.textContent = "Actualisé " + formatShortTime(data._fetchedAt || current.time);
+      const confidence = getForecastConfidence(daily._consensus);
+      elements.forecastSource.textContent = confidence
+        ? "3 modèles · confiance " + confidence
+        : "Open-Meteo";
       elements.windSpeed.textContent = roundNumber(current.wind_speed_10m);
       elements.windGust.textContent = roundNumber(current.wind_gusts_10m);
       elements.rainChance.textContent = rainProbability === null ? "0" : roundNumber(rainProbability);
-      elements.rainAmount.textContent = formatDecimal(todayRain);
 
+      renderNowcast(data.minutely_15, current.time);
       renderDailyForecast(daily);
-      renderHourlyForecast(hourly, currentHourIndex);
+      renderHourlyForecast(hourly, currentHourIndex, current);
     }
 
     function renderFallbackState() {
       elements.app.classList.remove("loading");
+      elements.app.classList.add("offline");
       elements.errorBox.textContent = "La météo n'a pas pu être chargée pour le moment. L'interface reste disponible et se reconnectera au prochain rafraîchissement.";
       elements.errorBox.classList.add("visible");
-      applyWeatherAmbiance(0, true);
-      renderWeatherIcon(elements.heroIcon, "sun");
+      const localDaylight = isLocalDaylight();
+      const fallbackAmbiance = localDaylight ? "clouds" : "night";
+      applyWeatherAmbiance(0, localDaylight);
+      elements.heroIcon.innerHTML = "";
       elements.temperature.textContent = "—";
       elements.description.textContent = "Connexion météo indisponible";
       elements.updatedAt.textContent = "Hors ligne";
       elements.windSpeed.textContent = "—";
       elements.windGust.textContent = "—";
       elements.rainChance.textContent = "—";
-      elements.rainAmount.textContent = "—";
+      elements.todayTemperature.textContent = "—";
+      elements.todayIcon.innerHTML = "";
+      updateMetaTheme(fallbackAmbiance);
+      renderNowcast(null, null);
       renderDailyForecast(null);
-      renderHourlyForecast(null, 0);
+      renderHourlyForecast(null, 0, null);
     }
 
     function applyWeatherAmbiance(weatherCode, isDay) {
       const ambiance = getAmbianceForWeather(weatherCode, isDay);
       document.body.dataset.ambiance = ambiance;
+      document.body.dataset.weatherEffect = getWeatherEffect(weatherCode);
     }
 
     function getAmbianceForWeather(weatherCode, isDay) {
@@ -307,6 +478,50 @@
       return "sun";
     }
 
+    function getWeatherEffect(weatherCode) {
+      if ([95, 96, 99].includes(weatherCode)) return "storm";
+      if ([71, 73, 75, 77, 85, 86].includes(weatherCode)) return "snow";
+      if ([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82].includes(weatherCode)) return "rain";
+      if ([45, 48].includes(weatherCode)) return "fog";
+      if ([1, 2, 3].includes(weatherCode)) return "clouds";
+      return "clear";
+    }
+
+    function getWeatherIconType(weatherCode, isDay) {
+      const phase = isDay ? "day" : "night";
+      const iconTypes = {
+        0: "clear " + phase,
+        1: "mostly-clear " + phase,
+        2: "partly-cloudy " + phase,
+        3: "overcast",
+        45: "fog",
+        48: "fog rime",
+        51: "drizzle light",
+        53: "drizzle moderate",
+        55: "drizzle heavy",
+        56: "freezing-drizzle light",
+        57: "freezing-drizzle heavy",
+        61: "rain light",
+        63: "rain moderate",
+        65: "rain heavy",
+        66: "freezing-rain light",
+        67: "freezing-rain heavy",
+        71: "snow light",
+        73: "snow moderate",
+        75: "snow heavy",
+        77: "snow-grains",
+        80: "showers light " + phase,
+        81: "showers moderate " + phase,
+        82: "showers heavy " + phase,
+        85: "snow-showers light " + phase,
+        86: "snow-showers heavy " + phase,
+        95: "thunderstorm " + phase,
+        96: "thunderstorm hail light " + phase,
+        99: "thunderstorm hail heavy " + phase
+      };
+      return iconTypes[weatherCode] || "overcast";
+    }
+
     function renderDailyForecast(daily) {
       elements.dailyForecast.innerHTML = "";
 
@@ -317,7 +532,8 @@
             code: 0,
             min: null,
             max: null,
-            rain: null
+            rain: null,
+            rainTotal: null
           }, i));
         }
         return;
@@ -329,7 +545,9 @@
           code: daily.weather_code[index],
           min: daily.temperature_2m_min[index],
           max: daily.temperature_2m_max[index],
-          rain: daily.precipitation_probability_max[index]
+          rain: daily.precipitation_probability_max[index],
+          rainTotal: daily.precipitation_sum[index],
+          consensus: daily._consensus?.[index] || null
         }, index));
       });
     }
@@ -348,7 +566,7 @@
 
       const icon = document.createElement("div");
       icon.className = "day-icon";
-      renderWeatherIcon(icon, getAmbianceForWeather(day.code, true));
+      renderWeatherIcon(icon, getWeatherIconType(day.code, true));
 
       const temps = document.createElement("div");
       temps.className = "day-temps";
@@ -356,13 +574,19 @@
 
       const rain = document.createElement("div");
       rain.className = "rain-mini";
-      rain.textContent = "Pluie " + (day.rain === null || day.rain === undefined ? "—" : roundNumber(day.rain) + "%");
+      const probability = day.rain === null || day.rain === undefined ? "—" : roundNumber(day.rain) + "%";
+      const rainProbability = document.createElement("span");
+      rainProbability.textContent = "Pluie " + probability;
+      const rainAmount = document.createElement("span");
+      rainAmount.className = "rain-amount";
+      rainAmount.textContent = formatRainAmount(day.consensus, day.rainTotal);
+      rain.append(rainProbability, rainAmount);
 
       tile.append(name, date, icon, temps, rain);
       return tile;
     }
 
-    function renderHourlyForecast(hourly, startIndex) {
+    function renderHourlyForecast(hourly, startIndex, current) {
       elements.hourlyForecast.innerHTML = "";
 
       if (!hourly || !hourly.time) {
@@ -373,6 +597,7 @@
       const end = Math.min(hourly.time.length, start + 24);
 
       for (let i = start; i < end; i += 1) {
+        const isCurrent = i === start && current;
         const tile = document.createElement("div");
         tile.className = "hour-tile";
 
@@ -382,11 +607,13 @@
 
         const icon = document.createElement("div");
         icon.className = "hour-icon";
-        renderWeatherIcon(icon, getAmbianceForWeather(hourly.weather_code[i], hourly.is_day[i] === 1));
+        const code = isCurrent ? current.weather_code : hourly.weather_code[i];
+        const isDay = isCurrent ? current.is_day === 1 : hourly.is_day[i] === 1;
+        renderWeatherIcon(icon, getWeatherIconType(code, isDay));
 
         const temp = document.createElement("div");
         temp.className = "hour-temp";
-        temp.textContent = formatSignedTemp(hourly.temperature_2m[i]);
+        temp.textContent = formatSignedTemp(isCurrent ? current.temperature_2m : hourly.temperature_2m[i]);
 
         const rain = document.createElement("div");
         rain.className = "hour-rain";
@@ -398,17 +625,24 @@
     }
 
     function renderWeatherIcon(target, type) {
+      const darkCloud = /overcast|fog|drizzle|rain|snow|showers|thunderstorm/.test(type);
       target.innerHTML = [
         '<div class="weather-icon ' + type + '">',
         '<span class="icon-sun"></span>',
-        '<span class="icon-cloud ' + (type === "overcast" || type === "rain" || type === "storm" ? "dark" : "") + '"></span>',
-        '<span class="icon-drop"></span>',
-        '<span class="icon-drop"></span>',
-        '<span class="icon-drop"></span>',
-        '<span class="icon-flake"></span>',
-        '<span class="icon-flake"></span>',
-        '<span class="icon-flake"></span>',
+        '<span class="icon-moon"></span>',
+        '<span class="icon-cloud ' + (darkCloud ? "dark" : "") + '"></span>',
+        '<span class="icon-drop drop-1"></span>',
+        '<span class="icon-drop drop-2"></span>',
+        '<span class="icon-drop drop-3"></span>',
+        '<span class="icon-drop drop-4"></span>',
+        '<span class="icon-flake flake-1"></span>',
+        '<span class="icon-flake flake-2"></span>',
+        '<span class="icon-flake flake-3"></span>',
         '<span class="icon-bolt"></span>',
+        '<span class="icon-fog"></span>',
+        '<span class="icon-hail hail-1"></span>',
+        '<span class="icon-hail hail-2"></span>',
+        '<span class="icon-hail hail-3"></span>',
         '</div>'
       ].join("");
     }
@@ -445,12 +679,6 @@
       return Number.isFinite(fallback) ? fallback : null;
     }
 
-    function firstNumber(values, fallback) {
-      if (!Array.isArray(values)) return fallback;
-      const value = values.find((entry) => Number.isFinite(entry));
-      return Number.isFinite(value) ? value : fallback;
-    }
-
     function roundNumber(value) {
       if (!Number.isFinite(value)) return "—";
       return Math.round(value).toString();
@@ -459,6 +687,93 @@
     function formatDecimal(value) {
       if (!Number.isFinite(value)) return "—";
       return value < 10 ? value.toFixed(1).replace(".", ",") : Math.round(value).toString();
+    }
+
+    function formatRainAmount(consensus, fallbackTotal) {
+      if (!consensus || !Number.isFinite(consensus.rainMin) || !Number.isFinite(consensus.rainMax)) {
+        return Number.isFinite(fallbackTotal) ? formatDecimal(fallbackTotal) + " mm" : "— mm";
+      }
+      if (consensus.rainMax < 0.1) return "0 mm";
+      if (Math.abs(consensus.rainMax - consensus.rainMin) < 0.1) {
+        return formatDecimal(consensus.rainMax) + " mm";
+      }
+      return formatDecimal(consensus.rainMin) + "–" + formatDecimal(consensus.rainMax) + " mm";
+    }
+
+    function getForecastConfidence(consensus) {
+      const rows = Array.isArray(consensus) ? consensus.filter(Boolean).slice(0, 3) : [];
+      if (rows.length < 2) return "";
+      const rainSpread = Math.max(...rows.map((row) => row.rainMax - row.rainMin));
+      const temperatureSpread = Math.max(...rows.map((row) => {
+        if (!Number.isFinite(row.maxTempMin) || !Number.isFinite(row.maxTempMax)) return 99;
+        return row.maxTempMax - row.maxTempMin;
+      }));
+      if (rainSpread <= 2.5 && temperatureSpread <= 3) return "élevée";
+      if (rainSpread <= 6.5 && temperatureSpread <= 5) return "moyenne";
+      return "faible";
+    }
+
+    function renderNowcast(minutely, currentTime) {
+      if (!minutely || !Array.isArray(minutely.time) || minutely.time.length === 0) {
+        elements.nowcastSummary.textContent = "Prévision à 15 minutes indisponible";
+        elements.nowcastDetail.textContent = "La prévision horaire reste disponible plus bas.";
+        elements.rainChart.innerHTML = "";
+        elements.rainChart.classList.add("unavailable");
+        elements.rainChart.closest(".nowcast-compact")?.classList.add("is-unavailable");
+        elements.rainChart.closest(".nowcast-compact")?.classList.remove("no-rain");
+        return;
+      }
+
+      elements.rainChart.closest(".nowcast-compact")?.classList.remove("is-unavailable");
+
+      const entries = minutely.time.slice(0, 12).map((time, index) => ({
+        time,
+        precipitation: finiteNumber(minutely.precipitation?.[index]),
+        snowfall: finiteNumber(minutely.snowfall?.[index])
+      }));
+      const firstWetIndex = entries.findIndex((entry) => entry.precipitation >= 0.05 || entry.snowfall >= 0.02);
+      const total = entries.reduce((sum, entry) => sum + entry.precipitation, 0);
+      const snowTotal = entries.reduce((sum, entry) => sum + entry.snowfall, 0);
+
+      renderRainChart(entries);
+
+      if (firstWetIndex < 0) {
+        elements.nowcastSummary.textContent = "Aucune pluie prévue dans les 3 prochaines heures";
+        elements.rainChart.closest(".nowcast-compact")?.classList.add("no-rain");
+      } else {
+        elements.rainChart.closest(".nowcast-compact")?.classList.remove("no-rain");
+        const first = entries[firstWetIndex];
+        const snow = first.snowfall >= 0.02;
+        const minutes = Math.max(0, Math.round((new Date(first.time) - new Date(currentTime)) / 60000));
+        const timing = minutes <= 15 ? "en cours ou imminente" : "vers " + formatShortTime(first.time) + " (dans " + minutes + " min)";
+        elements.nowcastSummary.textContent = (snow ? "Neige possible " : "Pluie possible ") + timing;
+      }
+
+      elements.nowcastDetail.textContent = "AROME · 15 min · cumul 3 h : " + formatDecimal(total) + " mm" +
+        (snowTotal > 0 ? " · neige " + formatDecimal(snowTotal) + " cm" : "");
+    }
+
+    function renderRainChart(entries) {
+      const values = entries.map((entry) => entry.precipitation + entry.snowfall);
+      const maximum = Math.max(0.1, ...values);
+      elements.rainChart.innerHTML = "";
+      elements.rainChart.classList.remove("unavailable");
+
+      entries.forEach((entry, index) => {
+        const value = values[index];
+        const bar = document.createElement("span");
+        const height = value < 0.01 ? 2 : Math.max(5, Math.round((value / maximum) * 32));
+        const intensity = value >= 1 ? "heavy" : value >= 0.25 ? "moderate" : value >= 0.05 ? "light" : "dry";
+        bar.className = "rain-chart-bar " + intensity;
+        bar.style.setProperty("--rain-height", height + "px");
+        bar.style.setProperty("--rain-delay", index * 28 + "ms");
+        bar.title = formatShortTime(entry.time) + " · " + formatDecimal(value) + " mm";
+        elements.rainChart.appendChild(bar);
+      });
+    }
+
+    function finiteNumber(value) {
+      return Number.isFinite(value) ? value : 0;
     }
 
     function formatSignedTemp(value) {
@@ -481,6 +796,15 @@
         hour: "2-digit",
         minute: "2-digit"
       }).format(new Date(value));
+    }
+
+    function isLocalDaylight() {
+      const hour = Number(new Intl.DateTimeFormat("fr-FR", {
+        timeZone: WEATHER_CONFIG.timezone,
+        hour: "2-digit",
+        hourCycle: "h23"
+      }).format(new Date()));
+      return hour >= 7 && hour < 19;
     }
 
     function formatHour(value) {
