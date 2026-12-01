@@ -584,6 +584,21 @@ synchronise dans `index.html`, `manifest.json`, `OneSignalSDKWorker.js` et
 CSS et JavaScript déjà migrés. Il ne crée aucun commit et ne déclenche aucun
 push.
 
+## Choix des notifications push
+
+Le choix affiché par le bandeau OneSignal est mémorisé durablement dans le
+stockage local de l’installation. « Autoriser » enregistre une acceptation et
+« Non merci » un refus ; le bandeau ne doit ensuite plus être présenté
+automatiquement. À chaque chargement et au retour au premier plan, cet état est
+réconcilié avec l’autorisation réelle du navigateur et l’état de l’abonnement
+OneSignal. Un changement effectué ultérieurement dans les réglages du téléphone
+reste ainsi détecté sans réafficher le bandeau.
+
+L’ancien horodatage `*_push_prompt_last_seen` sert uniquement à migrer les
+installations déjà sollicitées : si elles ne sont ni autorisées ni abonnées,
+leur choix est conservé comme un refus afin d’arrêter les sollicitations
+répétées.
+
 ## Historique du chantier dock inférieur — tentative abandonnée
 
 Un dock commun Accueil, Notifications, Plan et Mes réservations a été testé
