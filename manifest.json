@@ -3,7 +3,7 @@
   "short_name": "Ecurie DSIRI",
   "description": "Application officielle de l'Écurie Damien Siri.",
   "id": "./",
-  "start_url": "./index.html?v=20261201-push-choice-beta1",
+  "start_url": "./index.html?v=20261201-course-state-beta1",
   "scope": "./",
   "display": "standalone",
   "display_override": [

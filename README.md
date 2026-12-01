@@ -967,6 +967,14 @@ qu’une seule fois. Cette évolution ne modifie ni les données, ni les validat
 définitives, ni les appels API, ni la navigation Jour/Semaine, ni le comportement
 des réservations paddock.
 
+## États des reprises
+
+Dans le planning des cours, une reprise future dont la capacité est atteinte
+porte le statut « Complet ». Le statut « Fermé » est réservé à une reprise dont
+le délai d’inscription est dépassé alors qu’il reste des places. Dans les deux
+cas, l’inscription reste désactivée. Le statut « Terminé » n’est appliqué qu’une
+fois l’heure de fin réelle de la reprise dépassée.
+
 ## Reprise d’une nouvelle session
 
 À chaque nouvelle conversation ou reprise du projet :
