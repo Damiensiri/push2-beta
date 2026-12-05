@@ -57,7 +57,7 @@
     if(!user?.id)return;
     const endpoint="https://ecurie-notifications-beta.damiensiri-pro.workers.dev/api/push/subscription";
     const installationKey="ecurie_beta_push_installation";
-    const promptMemoryKey="ecurie_beta_push_prompt_last_seen";
+    const promptSeenKey="ecurie_beta_push_prompt_last_seen";
     const promptChoiceKey="ecurie_beta_push_prompt_choice_v1";
     let installationId=localStorage.getItem(installationKey)||"";
     if(!installationId){installationId=crypto.randomUUID();localStorage.setItem(installationKey,installationId);}
@@ -103,47 +103,34 @@
         };
         await registerCurrent();
         const nativePermission=()=>OneSignal.Notifications?.permissionNative||globalThis.Notification?.permission||"default";
-        const pushOptedIn=()=>Boolean(OneSignal.User.PushSubscription.optedIn||OneSignal.User.PushSubscription.id);
+        const pushOptedIn=()=>OneSignal.User.PushSubscription.optedIn===true;
         const reconcilePromptChoice=()=>{
           const permission=nativePermission();
           if(permission==="denied")rememberPromptChoice("declined");
           else if(permission==="granted"||pushOptedIn())rememberPromptChoice("accepted");
-          else if(!readPromptChoice()&&localStorage.getItem(promptMemoryKey))rememberPromptChoice("declined");
           return readPromptChoice();
         };
-        let promptActive=false;
+        const canShowPrompt=()=>nativePermission()==="default"&&!pushOptedIn()
+          &&!readPromptChoice()&&!localStorage.getItem(promptSeenKey);
+        OneSignal.Slidedown?.addEventListener("slidedownShown",()=>{
+          localStorage.setItem(promptSeenKey,String(Date.now()));
+        });
         OneSignal.Slidedown?.addEventListener("slidedownAllowClick",()=>{
-          promptActive=false;
           rememberPromptChoice("accepted");
         });
         OneSignal.Slidedown?.addEventListener("slidedownCancelClick",()=>{
-          promptActive=false;
           rememberPromptChoice("declined");
-        });
-        OneSignal.Slidedown?.addEventListener("slidedownClosed",()=>{
-          if(promptActive&&!readPromptChoice())rememberPromptChoice("declined");
-          promptActive=false;
         });
         OneSignal.Notifications?.addEventListener("permissionChange",()=>reconcilePromptChoice());
         document.addEventListener("visibilitychange",()=>{
           if(document.visibilityState==="visible")reconcilePromptChoice();
         });
-        const choice=reconcilePromptChoice();
-        if(nativePermission()==="default"&&!pushOptedIn()&&!choice){
-          setTimeout(()=>{
-            window.OneSignalDeferred.push(async PromptOneSignal=>{
-              try{
-                if(!readPromptChoice()&&PromptOneSignal.Notifications?.permissionNative==="default"){
-                  if(PromptOneSignal.Slidedown?.promptPush){
-                    promptActive=true;
-                    await PromptOneSignal.Slidedown.promptPush();
-                  }else if(PromptOneSignal.Notifications?.requestPermission){
-                    const granted=await PromptOneSignal.Notifications.requestPermission();
-                    rememberPromptChoice(granted?"accepted":"declined");
-                  }
-                }
-              }catch(error){}
-            });
+        reconcilePromptChoice();
+        if(OneSignal.Notifications?.isPushSupported?.()&&canShowPrompt()){
+          setTimeout(async ()=>{
+            try{
+              if(canShowPrompt())await OneSignal.Slidedown.promptPush();
+            }catch(error){console.warn("Bandeau push indisponible",error);}
           },1200);
         }
         OneSignal.User.PushSubscription.addEventListener("change",event=>{

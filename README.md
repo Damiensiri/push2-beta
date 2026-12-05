@@ -594,10 +594,10 @@ réconcilié avec l’autorisation réelle du navigateur et l’état de l’abo
 OneSignal. Un changement effectué ultérieurement dans les réglages du téléphone
 reste ainsi détecté sans réafficher le bandeau.
 
-L’ancien horodatage `*_push_prompt_last_seen` sert uniquement à migrer les
-installations déjà sollicitées : si elles ne sont ni autorisées ni abonnées,
-leur choix est conservé comme un refus afin d’arrêter les sollicitations
-répétées.
+L’horodatage `*_push_prompt_last_seen` évite tout nouvel affichage automatique
+sur une installation déjà sollicitée, même si ce bandeau a été quitté sans
+réponse. Il est enregistré dès que OneSignal signale l’affichage et reste
+distinct du choix et de l’autorisation réelle.
 
 ## Historique du chantier dock inférieur — tentative abandonnée
 
