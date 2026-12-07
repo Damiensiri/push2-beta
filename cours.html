@@ -16,7 +16,7 @@
 <link rel="stylesheet" href="assets/css/themes/christmas.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/themes/winter.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/themes/spring.css?v=20261117-cours-airy1">
-<link rel="stylesheet" href="assets/css/pages/cours.css?v=20261201-course-state-beta1">
+<link rel="stylesheet" href="assets/css/pages/cours.css?v=20261207-course-payment-beta1">
 </head>
 <body class="app-page courses-page">
 <div class="ambient-stage" aria-hidden="true"></div>
@@ -25,6 +25,8 @@
     <button id="backBtn" type="button" onclick="goBack()" aria-label="Retour"><img src="image/back.svg" alt=""></button>
     <h1>Cours</h1>
   </header>
+
+  <div role="status" aria-live="polite" aria-atomic="true"><p class="course-payment-banner" id="coursePaymentBanner"></p></div>
 
   <section class="course-panel upcoming-panel" aria-labelledby="upcomingTitle">
     <div class="course-panel-title"><img class="course-icon course-icon-image" src="image/course.svg?v=20261117-1" alt=""><h2 id="upcomingTitle">Mes prochains cours</h2></div>
@@ -56,6 +58,6 @@
 </dialog>
 
 <script src="assets/js/rider-colors.js?v=20261117-cours-airy1"></script>
-<script src="assets/js/pages/cours.js?v=20261201-course-state-beta1"></script>
+<script src="assets/js/pages/cours.js?v=20261207-course-payment-beta1"></script>
 </body>
 </html>

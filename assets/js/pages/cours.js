@@ -14,10 +14,15 @@
   function dateKey(value){const parts=new Intl.DateTimeFormat('fr-CA',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(value)),read=type=>parts.find(part=>part.type===type)?.value||'';return `${read('year')}-${read('month')}-${read('day')}`}
   async function api(path,options={}){const response=await fetch(API+path,{...options,headers:{authorization:`Bearer ${token()}`,'content-type':'application/json',...(options.headers||{})},cache:'no-store'});const body=await response.json().catch(()=>({}));if(!response.ok)throw Error(body.error||'Une erreur est survenue.');return body}
   function setStatus(message='',error=false){status.textContent=message;status.classList.toggle('error',error)}
+  function showPaymentConfirmation(){
+    const banner=document.getElementById('coursePaymentBanner');
+    banner.textContent='Paiement confirmé. Votre place est réservée.';
+    setTimeout(()=>{banner.textContent=''},18000);
+  }
   function weekOf(date){const target=new Date(Date.UTC(date.getFullYear(),date.getMonth(),date.getDate()));target.setUTCDate(target.getUTCDate()+4-(target.getUTCDay()||7));const yearStart=new Date(Date.UTC(target.getUTCFullYear(),0,1));return Math.ceil((((target-yearStart)/86400000)+1)/7)}
-  async function load(){
+  async function load({preserveStatus=false}={}){
     const from=iso(weekStart),to=iso(plus(weekStart,6));weekNumber.textContent=`Semaine ${weekOf(weekStart)}`;weekRange.textContent=`Du ${formatDate(`${from}T12:00:00`,{day:'2-digit',month:'2-digit',year:'numeric'})} au ${formatDate(`${to}T12:00:00`,{day:'2-digit',month:'2-digit',year:'numeric'})}`;
-    upcomingLimit=3;planningList.innerHTML='<p class="course-loading">Chargement du planning…</p>';setStatus();
+    upcomingLimit=3;planningList.innerHTML='<p class="course-loading">Chargement du planning…</p>';if(!preserveStatus)setStatus();
     try{data=await api(`/api/courses?from=${from}&to=${to}`);riderColor=window.RiderColors.create([...(data?.planning?.riders||[]).map(item=>item.id),...(data?.lessons||[]).map(item=>item.participant_profile_id)]);renderUpcoming();renderPlanning()}catch(error){grid.innerHTML=`<p class="course-empty">${esc(error.message)}</p>`;planningList.innerHTML=`<p class="course-empty">${esc(error.message)}</p>`;setStatus(error.message,true)}
   }
   function renderUpcoming(){
@@ -69,6 +74,26 @@
   document.getElementById('previousWeek').addEventListener('click',()=>{weekStart=plus(weekStart,-7);load()});document.getElementById('nextWeek').addEventListener('click',()=>{weekStart=plus(weekStart,7);load()});
   weekDays.addEventListener('click',event=>{const button=event.target.closest('[data-day]'),target=button&&document.getElementById(`planning-${button.dataset.day}`);if(!target)return;target.scrollIntoView({behavior:'smooth',block:'start'});document.querySelectorAll('.week-day').forEach(item=>item.classList.toggle('is-selected',item===button))});
   document.querySelector('.category-filter').addEventListener('click',event=>{const button=event.target.closest('[data-category]');if(!button)return;category=button.dataset.category;document.querySelectorAll('[data-category]').forEach(item=>item.classList.toggle('active',item===button));renderPlanning()});
-  async function handleCheckoutReturn(){const params=new URLSearchParams(location.search),state=params.get('course_payment');if(!state)return false;const sessionId=params.get('session_id'),batchId=params.get('batch_id');history.replaceState({},'',location.pathname);if(state==='annule'){try{await api('/api/courses/checkout/cancel',{method:'POST',body:JSON.stringify({batchId})});setStatus('Paiement annulé. La place n’a pas été validée.')}catch(error){setStatus(error.message,true)}return true}if(state==='retour'&&sessionId){setStatus('Confirmation du paiement en cours…');try{let result=null;for(let attempt=0;attempt<4;attempt++){result=await api(`/api/courses/checkout/status?session_id=${encodeURIComponent(sessionId)}`);if(result.paid)break;await new Promise(resolve=>setTimeout(resolve,1000))}setStatus(result?.paid?'Paiement confirmé. Votre place est validée.':'Le paiement est reçu et sa confirmation est encore en cours.',!result?.paid)}catch(error){setStatus(error.message,true)}return true}return false}
-  handleCheckoutReturn().finally(load);
+  async function handleCheckoutReturn(){
+    const params=new URLSearchParams(location.search),state=params.get('course_payment');
+    if(!state)return;
+    const sessionId=params.get('session_id'),batchId=params.get('batch_id');
+    history.replaceState({},'',location.pathname);
+    try{
+      if(state==='annule'&&batchId){
+        const result=await api('/api/courses/checkout/cancel',{method:'POST',body:JSON.stringify({batchId})});
+        if(result.paid)showPaymentConfirmation();
+        else setStatus('Paiement annulé. La place n’a pas été validée.');
+      }else if(state==='retour'&&sessionId){
+        setStatus('Confirmation du paiement en cours…');
+        for(let attempt=0;attempt<4;attempt++){
+          const result=await api(`/api/courses/checkout/status?session_id=${encodeURIComponent(sessionId)}`);
+          if(result.paid){setStatus();showPaymentConfirmation();return}
+          if(attempt<3)await new Promise(resolve=>setTimeout(resolve,1000));
+        }
+        setStatus('La confirmation du paiement est encore en cours.');
+      }
+    }catch(error){setStatus(error.message,true)}
+  }
+  handleCheckoutReturn().finally(()=>load({preserveStatus:true}));
 })();
