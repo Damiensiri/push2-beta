@@ -160,6 +160,20 @@
   color:rgba(255,255,255,.58);
 }
 
+.card-periods{
+  display:flex;
+  flex-wrap:wrap;
+  gap:3px 6px;
+  margin-top:8px;
+  color:var(--text-strong);
+  font-size:13px;
+  font-weight:650;
+  font-variant-numeric:tabular-nums;
+}
+
+.card-periods:empty{display:none}
+.card-periods span{white-space:nowrap}
+
 .card-info{
   margin-top:14px;
   padding:12px 13px;
