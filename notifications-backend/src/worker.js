@@ -1715,15 +1715,17 @@ export default{
           if(validated.error)return json({error:validated.error},400,cors);
           const now=parisNow().iso;
           await env.DB.prepare(`
-            INSERT INTO hour_exceptions(date,scope,target_slug,manual_status,opens_at,closes_at,created_at,updated_at)
-            VALUES(?,?,?,?,?,?,?,?)
+            INSERT INTO hour_exceptions(date,scope,target_slug,manual_status,opens_at,closes_at,opening_periods,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?)
             ON CONFLICT(date,scope,target_slug) DO UPDATE SET
               manual_status=excluded.manual_status,
               opens_at=excluded.opens_at,
               closes_at=excluded.closes_at,
+              opening_periods=excluded.opening_periods,
               updated_at=excluded.updated_at
           `).bind(validated.date,validated.scope,validated.targetSlug,validated.manualStatus,
-            validated.opensAt,validated.closesAt,now,now).run();
+            validated.opensAt,validated.closesAt,JSON.stringify(validated.openingPeriods),now,now).run();
+          effectiveSpaceScheduleCache.delete(validated.date);
           await notifyRealtime(env,"schedules");
           await notifyRealtime(env,"statuses");
           await notifyRealtime(env,"paddocks");await notifyRealtime(env,"planning");
@@ -1735,6 +1737,7 @@ export default{
           const result=await env.DB.prepare("DELETE FROM hour_exceptions WHERE id=?")
             .bind(Number(hourExceptionMatch[1])).run();
           if(!result.meta.changes)return json({error:"Exception horaire introuvable"},404,cors);
+          effectiveSpaceScheduleCache.clear();
           await notifyRealtime(env,"schedules");
           await notifyRealtime(env,"statuses");
           await notifyRealtime(env,"paddocks");await notifyRealtime(env,"planning");
@@ -2064,7 +2067,8 @@ function publicSpace(space,schedule,minutes,nextOpening=null,activity=null){
     transition=partialClose
       ? {type:"closing",time:partialClose.open,dayOffset:0}
       : {type:"closing",time:schedule.closes_at,dayOffset:closes<=opens&&minutes>=opens?1:0};
-  }else if(status==="prevision"&&nextOpening){
+  }else if(nextOpening&&(status==="prevision"||
+    (schedule?.opening_periods?.length&&space.manual_status==="ouvert"&&nextOpening.dayOffset===0))){
     transition={type:"opening",time:nextOpening.time,dayOffset:nextOpening.dayOffset};
   }
   return{
@@ -2079,6 +2083,7 @@ function publicSpace(space,schedule,minutes,nextOpening=null,activity=null){
     alerte:"",
     horaire_special:space.special_hours||"",
     horaire_affiche:hidesHours?"":normalHours,
+    ...(schedule?.opening_periods?.length?{openingPeriods:schedule.opening_periods}:{}),
     transition,
     urgent:""
   };
@@ -2096,10 +2101,16 @@ function effectiveActivityValue(activity,minutes){
   return minutes>=opens||minutes<closes?"oui":"non";
 }
 
+function nextOpeningToday(schedule,minutes){
+  if(!isOpenSchedule(schedule))return null;
+  const starts=schedule.opening_periods?.map(period=>period.opensAt)||[schedule.opens_at];
+  return starts.find(time=>timeToMinutes(time)>minutes)||null;
+}
+
 function findNextSpaceOpening(scheduleMap,slug,currentDay,minutes){
   const today=scheduleMap.get(`${slug}:${currentDay}`)||null;
-  const todayOpening=isOpenSchedule(today)?timeToMinutes(today?.opens_at):null;
-  if(todayOpening!==null&&minutes<todayOpening)return{time:today.opens_at,dayOffset:0};
+  const todayOpening=nextOpeningToday(today,minutes);
+  if(todayOpening)return{time:todayOpening,dayOffset:0};
   for(let dayOffset=1;dayOffset<=1;dayOffset++){
     const day=((currentDay-1+dayOffset)%7)+1;
     const schedule=scheduleMap.get(`${slug}:${day}`)||null;
@@ -2110,8 +2121,8 @@ function findNextSpaceOpening(scheduleMap,slug,currentDay,minutes){
 
 function findNextSpaceOpeningFromMaps(todayMap,tomorrowMap,slug,currentDay,minutes){
   const today=todayMap.get(`${slug}:${currentDay}`)||null;
-  const todayOpening=isOpenSchedule(today)?timeToMinutes(today?.opens_at):null;
-  if(todayOpening!==null&&minutes<todayOpening)return{time:today.opens_at,dayOffset:0};
+  const todayOpening=nextOpeningToday(today,minutes);
+  if(todayOpening)return{time:todayOpening,dayOffset:0};
   const tomorrowDay=(currentDay%7)+1;
   const tomorrow=tomorrowMap.get(`${slug}:${tomorrowDay}`)||null;
   if(isOpenSchedule(tomorrow)&&timeToMinutes(tomorrow?.opens_at)!==null)return{time:tomorrow.opens_at,dayOffset:1};
@@ -2133,9 +2144,8 @@ async function findNextSpaceOpeningForDate(env,slug,dateString,minutes){
     const schedules=await loadEffectiveSpaceSchedules(env,date);
     const schedule=schedules.find(row=>row.space_slug===slug&&Number(row.day)===day)||null;
     if(!isOpenSchedule(schedule))continue;
-    const opens=timeToMinutes(schedule.opens_at);
-    if(dayOffset===0&&opens!==null&&minutes>=opens)continue;
-    return{time:schedule.opens_at,dayOffset};
+    const time=dayOffset===0?nextOpeningToday(schedule,minutes):schedule.opens_at;
+    if(time)return{time,dayOffset};
   }
   return null;
 }
@@ -2169,6 +2179,21 @@ function addClosedInterval(schedule,exception){
   if(!isPartialClosureException(exception))return schedule;
   return{...schedule,exception_partial_status:exception.manualStatus,
     closed_intervals:normalizeClosedIntervals([...(schedule?.closed_intervals||[]),{open:exception.opensAt,close:exception.closesAt,status:exception.manualStatus}])};
+}
+
+function applySpaceHourException(current,exception,spaceSlug,day){
+  if(isPartialClosureException(exception))return addClosedInterval(current,exception);
+  const schedule={space_slug:spaceSlug,day,opens_at:exception.opensAt,closes_at:exception.closesAt,
+    program_manual_status:exception.manualStatus,hour_exception:true};
+  const periods=exception.openingPeriods;
+  if(periods.length>1){
+    schedule.opening_periods=periods;
+    schedule.exception_partial_status="ferme";
+    schedule.closed_intervals=normalizeClosedIntervals(periods.slice(1).map((period,index)=>({
+      open:periods[index].closesAt,close:period.opensAt,status:"ferme"
+    })));
+  }
+  return schedule;
 }
 
 function minutesInRange(minutes,open,close){
@@ -2305,9 +2330,7 @@ async function loadEffectiveSpaceSchedulesUncached(env,dateString=""){
       const spaceSlug=item.scope==="paddocks"&&item.targetSlug==="grande"?"grande-voie":item.targetSlug;
       const key=`${spaceSlug}:${day}`;
       const current=map.get(key)||{space_slug:spaceSlug,day};
-      if(isPartialClosureException(item))map.set(key,addClosedInterval(current,item));
-      else map.set(key,{space_slug:spaceSlug,day,opens_at:item.opensAt,closes_at:item.closesAt,
-        program_manual_status:item.manualStatus,hour_exception:true});
+      map.set(key,applySpaceHourException(current,item,spaceSlug,day));
     });
   }
   return [...map.values()].sort((a,b)=>String(a.space_slug).localeCompare(String(b.space_slug))||Number(a.day)-Number(b.day));
@@ -2372,12 +2395,7 @@ function buildEffectiveSpaceSchedulesForDate(baseRows,entries,exceptions,date){
       const spaceSlug=item.scope==="paddocks"&&item.targetSlug==="grande"?"grande-voie":item.targetSlug;
       const key=`${spaceSlug}:${day}`;
       const current=map.get(key)||{space_slug:spaceSlug,day};
-      if(isPartialClosureException(item))map.set(key,addClosedInterval(current,item));
-      else {
-        const closed=item.manualStatus!=="ouvert";
-        map.set(key,{space_slug:spaceSlug,day,opens_at:closed?"":item.opensAt,closes_at:closed?"":item.closesAt,
-          program_manual_status:item.manualStatus,hour_exception:true});
-      }
+      map.set(key,applySpaceHourException(current,item,spaceSlug,day));
     });
   }
   return [...map.values()].sort((a,b)=>String(a.space_slug).localeCompare(String(b.space_slug))||Number(a.day)-Number(b.day));
@@ -2659,6 +2677,7 @@ function publicActivityProgramEntry(row){
 function publicHourException(row){
   return{id:Number(row.id),date:row.date,scope:row.scope,targetSlug:row.target_slug,
     manualStatus:row.manual_status,opensAt:row.opens_at,closesAt:row.closes_at,
+    openingPeriods:JSON.parse(row.opening_periods||"[]"),
     createdAt:row.created_at,updatedAt:row.updated_at};
 }
 
@@ -2736,12 +2755,29 @@ async function validateHourException(env,input){
   const scope=String(input?.scope||"").trim();
   const targetSlug=String(input?.targetSlug||"").trim();
   const manualStatus=String(input?.manualStatus||"ouvert").trim().toLowerCase();
-  const opensAt=String(input?.opensAt||"");
-  const closesAt=String(input?.closesAt||"");
+  let opensAt=String(input?.opensAt||"");
+  let closesAt=String(input?.closesAt||"");
+  let openingPeriods=[];
   if(!date)return{error:"Date invalide"};
   if(!["general","work","paddocks"].includes(scope))return{error:"Type d’exception invalide"};
   if(!["ouvert","ferme","hors-service"].includes(manualStatus))return{error:"Statut invalide"};
   if(scope==="general"&&manualStatus==="hors-service")return{error:"Hors service ne s’applique pas aux horaires des écuries"};
+  if(input?.openingPeriods!==undefined){
+    if(scope!=="work"||manualStatus!=="ouvert")return{error:"Plusieurs créneaux sont possibles pour un espace de travail ouvert"};
+    if(!Array.isArray(input.openingPeriods)||input.openingPeriods.length<2||input.openingPeriods.length>8){
+      return{error:"Renseignez de deux à huit créneaux"};
+    }
+    openingPeriods=input.openingPeriods.map(period=>({
+      opensAt:String(period?.opensAt||""),closesAt:String(period?.closesAt||"")
+    })).sort((a,b)=>a.opensAt.localeCompare(b.opensAt));
+    for(const [index,period] of openingPeriods.entries()){
+      const start=timeToMinutes(period.opensAt),end=timeToMinutes(period.closesAt);
+      if(start===null||end===null||start>=end)return{error:"Chaque créneau doit commencer avant sa fin, le même jour"};
+      if(index>0&&period.opensAt<openingPeriods[index-1].closesAt)return{error:"Les créneaux ne doivent pas se chevaucher"};
+    }
+    opensAt=openingPeriods[0].opensAt;
+    closesAt=openingPeriods.at(-1).closesAt;
+  }
   const hasOpen=Boolean(opensAt);
   const hasClose=Boolean(closesAt);
   if(hasOpen!==hasClose)return{error:"Renseignez les deux horaires ou aucun horaire"};
@@ -2754,7 +2790,7 @@ async function validateHourException(env,input){
     spaces.results.map(row=>row.slug).filter(slug=>["carriere","manege"].includes(slug))
   );
   if(!allowedTargets.has(targetSlug))return{error:"Espace invalide dans l’exception"};
-  return{date,scope,targetSlug,manualStatus,opensAt,closesAt};
+  return{date,scope,targetSlug,manualStatus,opensAt,closesAt,openingPeriods};
 }
 
 function validateActivityProgram(input){

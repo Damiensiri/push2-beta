@@ -342,6 +342,7 @@ CREATE TABLE IF NOT EXISTS hour_exceptions (
   manual_status TEXT NOT NULL DEFAULT 'ouvert',
   opens_at TEXT NOT NULL,
   closes_at TEXT NOT NULL,
+  opening_periods TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(date,scope,target_slug)

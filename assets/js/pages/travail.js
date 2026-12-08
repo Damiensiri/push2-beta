@@ -88,7 +88,9 @@ statusWrap.className="status-wrap status-"+statut
 document.getElementById(espace+"-statut").innerText=STATUS_LABELS[statut] || ""
 
 const el=document.getElementById(espace+"-horaire")
-el.innerText=(row.horaire_special || "").trim() || transitionText(row.transition)
+const transition=transitionText(row.transition)
+const periods=Array.isArray(row.openingPeriods)?row.openingPeriods.map(period=>`${period.opensAt}–${period.closesAt}`).join(" et "):""
+el.innerText=periods?[periods,transition].filter(Boolean).join(" · "):(row.horaire_special || "").trim() || transition
 el.hidden=!el.innerText
 
 document.getElementById(espace+"-info").innerText=row.info || ""
