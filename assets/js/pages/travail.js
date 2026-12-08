@@ -90,6 +90,7 @@ document.getElementById(espace+"-statut").innerText=STATUS_LABELS[statut] || ""
 const el=document.getElementById(espace+"-horaire")
 const transition=transitionText(row.transition)
 const periods=Array.isArray(row.openingPeriods)?row.openingPeriods:[]
+statusWrap.closest(".card-top").classList.toggle("has-periods",periods.length>0)
 el.innerText=periods.length?transition:(row.horaire_special || "").trim() || transition
 el.hidden=!el.innerText
 
@@ -101,8 +102,8 @@ if(!schedule && periods.length){
   schedule=document.createElement("div")
   schedule.id=espace+"-creneaux"
   schedule.className="card-periods"
-  info.before(schedule)
 }
+if(schedule && schedule.parentElement!==statusWrap)el.before(schedule)
 schedule?.replaceChildren(...periods.map((period,index)=>{
   const interval=document.createElement("span")
   interval.textContent=`${index?" & ":""}${period.opensAt}–${period.closesAt}`
