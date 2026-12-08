@@ -95,6 +95,15 @@
   align-items:center;
 }
 
+#page.has-periods .card-top{
+  grid-template-columns:minmax(0,1fr) var(--status-column-width,148px);
+}
+
+#page.has-periods .status-wrap{
+  justify-self:stretch;
+  min-width:0;
+}
+
 .status-wrap{
   display:grid;
   justify-items:center;
@@ -296,8 +305,8 @@
   }
 }
 
-@media (max-width:560px){
-  .card-top.has-periods{grid-template-columns:minmax(0,1fr) clamp(132px,36vw,154px)}
+@media (max-width:600px){
+  #page.has-periods{--status-column-width:132px}
   .card-periods{font-size:9px}
 }
 

@@ -69,7 +69,11 @@ return ""
 
 function render(data){
 
-["carriere","manege"].forEach(espace=>{
+const spaces=["carriere","manege"]
+const hasPeriods=data.some(row=>spaces.includes(row.espace)&&Array.isArray(row.openingPeriods)&&row.openingPeriods.length>0)
+document.getElementById("page").classList.toggle("has-periods",hasPeriods)
+
+spaces.forEach(espace=>{
 
 const row=data.find(e=>e.espace===espace)
 
@@ -90,7 +94,6 @@ document.getElementById(espace+"-statut").innerText=STATUS_LABELS[statut] || ""
 const el=document.getElementById(espace+"-horaire")
 const transition=transitionText(row.transition)
 const periods=Array.isArray(row.openingPeriods)?row.openingPeriods:[]
-statusWrap.closest(".card-top").classList.toggle("has-periods",periods.length>0)
 el.innerText=periods.length?transition:(row.horaire_special || "").trim() || transition
 el.hidden=!el.innerText
 
