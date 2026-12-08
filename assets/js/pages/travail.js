@@ -106,12 +106,20 @@ if(!schedule && periods.length){
   schedule.id=espace+"-creneaux"
   schedule.className="card-periods"
 }
-if(schedule && schedule.parentElement!==statusWrap)el.before(schedule)
-schedule?.replaceChildren(...periods.map((period,index)=>{
-  const interval=document.createElement("span")
-  interval.textContent=`${index?" & ":""}${period.opensAt}–${period.closesAt}`
-  return interval
-}))
+if(schedule){
+  if(schedule.parentElement!==statusWrap)el.before(schedule)
+  const intervals=periods.map(({opensAt,closesAt})=>`${opensAt}–${closesAt}`)
+  schedule.classList.toggle("is-single-line",intervals.length===2)
+  if(intervals.length<=2){
+    schedule.textContent=intervals.join("\u00a0&\u00a0")
+  }else{
+    schedule.replaceChildren(...intervals.map((text,index)=>{
+      const interval=document.createElement("span")
+      interval.textContent=index?`& ${text}`:text
+      return interval
+    }))
+  }
+}
 
 })
 

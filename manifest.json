@@ -3,7 +3,7 @@
   "short_name": "Ecurie DSIRI",
   "description": "Application officielle de l'Écurie Damien Siri.",
   "id": "./",
-  "start_url": "./index.html?v=20261208-hour-periods-beta5",
+  "start_url": "./index.html?v=20261208-hour-periods-beta6",
   "scope": "./",
   "display": "standalone",
   "display_override": [

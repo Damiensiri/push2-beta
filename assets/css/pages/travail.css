@@ -96,7 +96,7 @@
 }
 
 #page.has-periods .card-top{
-  grid-template-columns:minmax(0,1fr) var(--status-column-width,148px);
+  grid-template-columns:minmax(0,1fr) var(--status-column-width,168px);
 }
 
 #page.has-periods .status-wrap{
@@ -184,6 +184,12 @@
 
 .card-periods:empty{display:none}
 .card-periods span{white-space:nowrap}
+.card-periods.is-single-line{
+  display:block;
+  white-space:nowrap;
+  -webkit-text-size-adjust:100%;
+  text-size-adjust:100%;
+}
 
 .card-info{
   margin-top:14px;
@@ -295,6 +301,10 @@
     grid-template-columns:minmax(0,1fr) 104px;
   }
 
+  #page.has-periods .title-wrap{gap:5px}
+  #page.has-periods .title-wrap img{width:22px}
+  #page.has-periods .card-title{font-size:18px}
+
   .card-middle{
     gap:5px 7px;
     font-size:11px;
@@ -306,7 +316,7 @@
 }
 
 @media (max-width:600px){
-  #page.has-periods{--status-column-width:132px}
+  #page.has-periods{--status-column-width:156px}
   .card-periods{font-size:9px}
 }
 
