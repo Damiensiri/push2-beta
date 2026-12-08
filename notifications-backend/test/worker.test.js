@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   compatibleAlert,validateAlert,parisNow,isPushEnabled,sendRequestedPush,plainTextMessage,
   calculateStatus,publicSpace,publicSchedule,validateSpace,validateSchedules,timeToMinutes,findNextSpaceOpening,
+  applySpaceHourException,validateHourException,
   validateScheduleException,
   spaceProgramFields,
   normalizeEmail,validatePassword,validateNewUser,hashPassword,verifyPassword,validatePaddockBooking,
@@ -10,6 +11,31 @@ import {
   validStaffMonth,staffMonthRange,staffMinutes,validateStaffShift,isStaffWeekStart,addIsoDays,
   parseIcsCalendar,googleCalendarIcalUrls
 } from "../src/worker.js";
+
+test("un manège à deux créneaux passe en Prévu pendant la pause",async()=>{
+  const env={DB:{prepare:()=>({all:async()=>({results:[{slug:"manege"}]})})}};
+  const input={date:"2026-12-10",scope:"work",targetSlug:"manege",manualStatus:"ouvert"};
+  const openingPeriods=[{opensAt:"12:30",closesAt:"20:00"},{opensAt:"08:00",closesAt:"12:00"}];
+  const exception=await validateHourException(env,{...input,openingPeriods});
+  assert.equal(exception.opensAt,"08:00");
+  assert.equal(exception.closesAt,"20:00");
+  assert.ok((await validateHourException(env,{...input,
+    openingPeriods:[...openingPeriods,{opensAt:"11:00",closesAt:"13:00"}]})).error);
+  const legacy=await validateHourException(env,{...input,opensAt:"08:00",closesAt:"20:00"});
+  assert.deepEqual(legacy.openingPeriods,[]);
+  const schedule=applySpaceHourException({},exception,"manege",4);
+  const schedules=new Map([["manege:4",schedule]]);
+  for(const [minute,status,nextTime] of [
+    [479,"prevision","08:00"],[480,"ouvert","12:00"],[719,"ouvert","12:00"],
+    [720,"prevision","12:30"],[749,"prevision","12:30"],[750,"ouvert","20:00"],
+    [1199,"ouvert","20:00"],[1200,"ferme",undefined]
+  ]){
+    const next=findNextSpaceOpening(schedules,"manege",4,minute);
+    const row=publicSpace({slug:"manege",manual_status:"ouvert"},schedule,minute,next);
+    assert.equal(row.statut_auto,status);
+    assert.equal(row.transition?.time,nextTime);
+  }
+});
 
 test("les alertes temporaires acceptent une journée ou une période et une couleur",()=>{
   assert.deepEqual(validateScheduleException({date:"2026-10-23",message:"Information"}),{

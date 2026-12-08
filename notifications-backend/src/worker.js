@@ -2067,8 +2067,7 @@ function publicSpace(space,schedule,minutes,nextOpening=null,activity=null){
     transition=partialClose
       ? {type:"closing",time:partialClose.open,dayOffset:0}
       : {type:"closing",time:schedule.closes_at,dayOffset:closes<=opens&&minutes>=opens?1:0};
-  }else if(nextOpening&&(status==="prevision"||
-    (schedule?.opening_periods?.length&&space.manual_status==="ouvert"&&nextOpening.dayOffset===0))){
+  }else if(status==="prevision"&&nextOpening){
     transition={type:"opening",time:nextOpening.time,dayOffset:nextOpening.dayOffset};
   }
   return{
@@ -2188,7 +2187,7 @@ function applySpaceHourException(current,exception,spaceSlug,day){
   const periods=exception.openingPeriods;
   if(periods.length>1){
     schedule.opening_periods=periods;
-    schedule.exception_partial_status="ferme";
+    schedule.exception_partial_status="prevision";
     schedule.closed_intervals=normalizeClosedIntervals(periods.slice(1).map((period,index)=>({
       open:periods[index].closesAt,close:period.opensAt,status:"ferme"
     })));
@@ -4095,6 +4094,7 @@ export class RealtimeHub{
 export{
   compatibleAlert,validateAlert,validateScheduledNotification,parisNow,parisDateTime,isPushEnabled,sendRequestedPush,plainTextMessage,
   calculateStatus,publicSpace,publicSchedule,validateSpace,validateSchedules,timeToMinutes,effectiveActivityValue,parisClock,findNextSpaceOpening,
+  applySpaceHourException,validateHourException,
   validateScheduleException,
   spaceProgramFields,
   normalizeEmail,validatePassword,validateNewUser,hashPassword,verifyPassword,publicUser,validatePaddockBooking,validatePaddockHours,
