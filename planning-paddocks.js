@@ -3,9 +3,32 @@
   const mins=value=>{const [h,m]=String(value||'').split(':').map(Number);return Number.isFinite(h)&&Number.isFinite(m)?h*60+m:null};
   const clockValue=value=>`${String(Math.floor(value/60)).padStart(2,'0')}:${String(value%60).padStart(2,'0')}`;
   const dayName=date=>new Date(date+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'long'}).toLowerCase();
-  function reservations(date,paddock){return (state.paddockReservations||[]).filter(item=>item.date===date&&item.paddock===paddock);}
-  function slots(date){const set=new Set(),name=dayName(date);for(const paddock of paddocks){const cfg=state.paddockHours?.[paddock.id]?.[name];if(cfg&&!cfg.closed){for(let t=mins(cfg.open);t<mins(cfg.close);t+=60)set.add(clockValue(t));}for(const item of reservations(date,paddock.id)){const start=mins(item.time),end=start+Number(item.duration||60);set.add(item.time);if(Number.isFinite(end))set.add(clockValue(end));}}return [...set].sort((a,b)=>mins(a)-mins(b));}
-  function covered(date,paddock,time){const at=mins(time);return reservations(date,paddock).some(item=>{const start=mins(item.time);return at>start&&at<start+Number(item.duration||60)});}
+  function hoursForDate(date,paddock){
+    const hours=state.paddockHoursByDate?.[date]??state.paddockHours;
+    return hours?.[paddock]?.[dayName(date)];
+  }
+  function isAvailable(config,start){
+    if(!config||config.closed||start===null)return false;
+    const open=mins(config.open),close=mins(config.close),end=start+60;
+    if(open===null||close===null||start<open||end>close)return false;
+    return !(config.closedIntervals||[]).some(interval=>{
+      const from=mins(interval.open),to=mins(interval.close);
+      return from!==null&&to!==null&&(from<to?start<to&&end>from:from>to&&(start<to||end>from));
+    });
+  }
+  function slots(config,items){
+    const times=new Set();
+    if(config&&!config.closed){
+      const open=mins(config.open),close=mins(config.close);
+      if(open!==null&&close!==null){
+        for(let start=open;start<close;start+=60){
+          if(isAvailable(config,start))times.add(clockValue(start));
+        }
+      }
+    }
+    for(const item of items)times.add(item.time);
+    return [...times].sort((a,b)=>mins(a)-mins(b));
+  }
   const originalTaskHtml=taskHtml;
   taskHtml=function(task){const taskDate=add(week,task.dayIndex),late=!task.completedAt&&taskDate<iso(new Date());return originalTaskHtml(task).replace('class="task ',`class="task ${late?'overdue ':''}`);};
   function updateTaskScrollCue(){
@@ -21,16 +44,21 @@
     requestAnimationFrame(updateTaskScrollCue);
   }
   function paddockBoard(date){
-    const allSlots=slots(date),name=dayName(date),requestCount=(state.paddockRequests||[]).filter(item=>item.date===date).length;
+    const requestCount=(state.paddockRequests||[]).filter(item=>item.date===date).length;
     const reminder=requestCount?`<div class="request-reminder"><span class="request-count">${requestCount}</span><span>Demande${requestCount>1?'s':''} de mise au paddock aujourd’hui</span></div>`:'';
     const columns=paddocks.map(p=>{
-      const cfg=state.paddockHours?.[p.id]?.[name],hours=cfg?.closed?'Fermé':`${cfg?.open||'--:--'} – ${cfg?.close||'--:--'}`;
-      const rows=allSlots.map(time=>{
-        if(covered(date,p.id,time))return'';
-        const item=reservations(date,p.id).find(x=>mins(x.time)===mins(time));
+      const config=hoursForDate(date,p.id);
+      const hours=config?.status==='hors-service'?'Hors service':config?.closed?'Fermé':config?.open&&config?.close?`${config.open} – ${config.close}`:'Horaires indisponibles';
+      const items=(state.paddockReservations||[]).filter(item=>item.date===date&&item.paddock===p.id);
+      const rows=slots(config,items).map(time=>{
+        const item=items.find(booking=>booking.time===time);
         if(item){const blocked=String(item.name).toLowerCase().startsWith('blocage');return `<div class="slot ${blocked?'blocked':'booked'}"><div class="slot-time">${esc(time)}</div><div><div class="slot-name">${esc(item.name)}</div><div class="slot-meta">${Number(item.duration)} min · jusqu’à ${clockValue(mins(item.time)+Number(item.duration))}</div></div></div>`}
-        const open=cfg&&!cfg.closed&&mins(time)>=mins(cfg.open)&&mins(time)<mins(cfg.close);
-        return `<div class="slot free"><div class="slot-time">${esc(time)}</div><div class="slot-name">${open?'Libre':'Fermé'}</div></div>`;
+        const start=mins(time);
+        if(items.some(booking=>{
+          const bookedStart=mins(booking.time);
+          return start<bookedStart+Number(booking.duration||60)&&start+60>bookedStart;
+        }))return '';
+        return `<div class="slot free"><div class="slot-time">${esc(time)}</div><div class="slot-name">Libre</div></div>`;
       }).join('');
       return `<article class="paddock-column"><div class="paddock-top"><div class="paddock-title"><span class="paddock-icon" aria-hidden="true">♞</span>${p.label}</div><div class="paddock-hours">${hours}</div></div><div class="slot-list">${rows||'<div class="no-task">Aucun créneau visible</div>'}</div></article>`;
     }).join('');

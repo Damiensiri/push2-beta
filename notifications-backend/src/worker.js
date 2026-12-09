@@ -86,7 +86,12 @@ export default{
         if(!week)return json({error:"Semaine invalide"},400,cors);
         await env.DB.prepare("UPDATE planning_kiosk_devices SET last_seen_at=?,updated_at=? WHERE id=?")
           .bind(new Date().toISOString(),new Date().toISOString(),device.id).run();
-        return json(await loadPlanning(env,week),200,cors);
+        const dates=Array.from({length:7},(_,index)=>addIsoDays(week,index));
+        const [planning,paddockHoursByDate]=await Promise.all([
+          loadPlanning(env,week),
+          loadEffectivePaddockHoursForDates(env,dates)
+        ]);
+        return json({...planning,paddockHoursByDate},200,cors);
       }
 
       const kioskTask=url.pathname.match(/^\/api\/planning\/tasks\/(\d+)\/complete$/);
@@ -1343,10 +1348,10 @@ export default{
         }
 
         if(request.method==="GET"&&url.pathname==="/api/admin/paddocks"){
-          const [reservationResult,hours,datedHours,restrictionResult,requestResult]=await Promise.all([
+          const [reservationResult,baseHours,datedHours,restrictionResult,requestResult]=await Promise.all([
             env.DB.prepare(`SELECT r.id,r.user_id,r.name,r.email,r.paddock,r.date,r.time,r.duration,r.version,${bookingHorsesJson} AS horses_json FROM paddock_reservations r
               WHERE date>=date('now') ORDER BY date,time`).all(),
-            loadEffectivePaddockHours(env,parisNow().date),
+            env.DB.prepare("SELECT paddock,schedule_json FROM paddock_hours").all(),
             loadEffectivePaddockHoursByDate(env,120),
             env.DB.prepare("SELECT date,block_grande_90,block_beudot_90 FROM paddock_restrictions WHERE date>=date('now')").all(),
             env.DB.prepare(`SELECT id,user_id,name,email,date,status,comment,created_at,updated_at
@@ -1354,7 +1359,10 @@ export default{
           ]);
           const restrictions={};for(const row of restrictionResult.results)restrictions[row.date]={blockGrande90:Boolean(row.block_grande_90),blockBeudot90:Boolean(row.block_beudot_90)};
           return json({reservations:reservationResult.results.map(row=>({id:String(row.id),userId:row.user_id,name:row.name,email:row.email,paddock:row.paddock,date:row.date,time:row.time,duration:Number(row.duration),version:row.version,horses:JSON.parse(row.horses_json)})),
-            requests:requestResult.results.map(publicPaddockRequest),horaires:hours,horairesParDate:datedHours,restrictions},200,cors);
+            requests:requestResult.results.map(publicPaddockRequest),
+            horaires:datedHours[Object.keys(datedHours)[0]],
+            horairesHabituel:Object.fromEntries(baseHours.results.map(row=>[row.paddock,JSON.parse(row.schedule_json)])),
+            horairesParDate:datedHours,restrictions},200,cors);
         }
 
         if(request.method==="GET"&&url.pathname==="/api/admin/paddocks/horse-options"){
@@ -1645,6 +1653,10 @@ export default{
           `).bind(validated.manualStatus,validated.liberte,validated.longe,validated.info,
             validated.specialHours,now,spaceMatch[1]).run();
           await notifyRealtime(env,"statuses");
+          if(["maison","grande-voie","beudot"].includes(spaceMatch[1])){
+            await notifyRealtime(env,"paddocks");
+            await notifyRealtime(env,"planning");
+          }
           return json({saved:true,space:spaceMatch[1]},200,cors);
         }
 
@@ -2467,65 +2479,36 @@ async function getEffectiveHours(env,{scope,targetSlug,dateString}){
 
 async function loadEffectivePaddockHours(env,dateString=""){
   const date=validIsoDate(dateString)||parisNow().date;
-  const day=dayNumberFromIsoDate(date);
-  const base=await env.DB.prepare("SELECT paddock,schedule_json FROM paddock_hours").all();
-  const hours={};
-  for(const row of base.results){
-    hours[row.paddock]=JSON.parse(row.schedule_json);
-  }
-  const entries=await loadApplicableHourEntries(env,"paddocks",dateString);
-  const dayNames=["","lundi","mardi","mercredi","jeudi","vendredi","samedi","dimanche"];
-  for(const row of entries){
-    if(!["maison","grande","beudot"].includes(row.target_slug))continue;
-    const dayName=dayNames[Number(row.day)];
-    if(!dayName)continue;
-    const paddockHours=hours[row.target_slug]||{};
-    paddockHours[dayName]={
-      closed:["ferme","hors-service"].includes(String(row.manual_status||"")),
-      open:row.opens_at,
-      close:row.closes_at
-    };
-    hours[row.target_slug]=paddockHours;
-  }
-  if(day){
-    const dayName=DAY_NAMES[day];
-    const exceptions=await loadHourExceptionsForDate(env,date);
-    exceptions.filter(item=>item.scope==="paddocks"&&["maison","grande","beudot"].includes(item.targetSlug)).forEach(item=>{
-      const paddockHours=hours[item.targetSlug]||{};
-      if(isPartialClosureException(item)){
-        paddockHours[dayName]={
-          ...(paddockHours[dayName]||{}),
-          closed:false,
-          closedIntervals:normalizeClosedIntervals([...(paddockHours[dayName]?.closedIntervals||[]),{open:item.opensAt,close:item.closesAt,status:item.manualStatus}])
-        };
-        hours[item.targetSlug]=paddockHours;
-        return;
-      }
-      paddockHours[dayName]={
-        closed:["ferme","hors-service"].includes(item.manualStatus),
-        open:item.opensAt,
-        close:item.closesAt
-      };
-      hours[item.targetSlug]=paddockHours;
-    });
-  }
-  return hours;
+  const [base,entries,exceptions,closedPaddocks]=await Promise.all([
+    env.DB.prepare("SELECT paddock,schedule_json FROM paddock_hours").all(),
+    loadApplicableHourEntries(env,"paddocks",date),
+    loadHourExceptionsForDate(env,date),
+    loadManuallyClosedPaddocks(env)
+  ]);
+  return buildEffectivePaddockHoursForDate(base.results,entries,exceptions,date,closedPaddocks);
+}
+
+async function loadManuallyClosedPaddocks(env){
+  const {results}=await env.DB.prepare(`
+    SELECT slug,manual_status FROM spaces
+    WHERE slug IN ('maison','grande-voie','beudot') AND manual_status IN ('ferme','hors-service')
+  `).all();
+  return results;
 }
 
 async function loadEffectivePaddockHoursByDate(env,daysAhead=14){
   const days=Math.max(1,Math.min(Number(daysAhead)||14,180));
   const today=parisNow().date;
-  const dates=[];
-  for(let index=0;index<days;index++){
-    const date=new Date(`${today}T12:00:00`);
-    date.setDate(date.getDate()+index);
-    dates.push(date.toISOString().slice(0,10));
-  }
-  const [base,programs,exceptions]=await Promise.all([
+  return loadEffectivePaddockHoursForDates(env,Array.from({length:days},(_,index)=>addIsoDays(today,index)));
+}
+
+async function loadEffectivePaddockHoursForDates(env,dates){
+  const [base,programs,exceptions,closedPaddocks]=await Promise.all([
     env.DB.prepare("SELECT paddock,schedule_json FROM paddock_hours").all(),
     loadApplicableHourProgramsWithEntries(env,"paddocks",dates[0],dates[dates.length-1]),
     env.DB.prepare("SELECT * FROM hour_exceptions WHERE date>=? AND date<=? ORDER BY date,scope,target_slug")
-      .bind(dates[0],dates[dates.length-1]).all()
+      .bind(dates[0],dates[dates.length-1]).all(),
+    loadManuallyClosedPaddocks(env)
   ]);
   const exceptionsByDate=new Map();
   exceptions.results.map(publicHourException).forEach(item=>{
@@ -2535,7 +2518,7 @@ async function loadEffectivePaddockHoursByDate(env,daysAhead=14){
   });
   const result={};
   for(const date of dates){
-    result[date]=buildEffectivePaddockHoursForDate(base.results,applicableEntriesForDate(programs,date),exceptionsByDate.get(date)||[],date);
+    result[date]=buildEffectivePaddockHoursForDate(base.results,applicableEntriesForDate(programs,date),exceptionsByDate.get(date)||[],date,closedPaddocks);
   }
   return result;
 }
@@ -2565,7 +2548,7 @@ function applicableEntriesForDate(programs,date){
   return program?.entries||[];
 }
 
-function buildEffectivePaddockHoursForDate(baseRows,entries,exceptions,date){
+function buildEffectivePaddockHoursForDate(baseRows,entries,exceptions,date,closedPaddocks=[]){
   const day=dayNumberFromIsoDate(date);
   const hours={};
   for(const row of baseRows)hours[row.paddock]=JSON.parse(row.schedule_json);
@@ -2584,9 +2567,10 @@ function buildEffectivePaddockHoursForDate(baseRows,entries,exceptions,date){
     exceptions.filter(item=>item.scope==="paddocks"&&["maison","grande","beudot"].includes(item.targetSlug)).forEach(item=>{
       const paddockHours=hours[item.targetSlug]||{};
       if(isPartialClosureException(item)){
+        const current=paddockHours[dayName];
+        if(!current||current.closed)return;
         paddockHours[dayName]={
-          ...(paddockHours[dayName]||{}),
-          closed:false,
+          ...current,
           closedIntervals:normalizeClosedIntervals([...(paddockHours[dayName]?.closedIntervals||[]),{open:item.opensAt,close:item.closesAt,status:item.manualStatus}])
         };
         hours[item.targetSlug]=paddockHours;
@@ -2596,6 +2580,11 @@ function buildEffectivePaddockHoursForDate(baseRows,entries,exceptions,date){
       paddockHours[dayName]={closed,open:closed?"":item.opensAt,close:closed?"":item.closesAt};
       hours[item.targetSlug]=paddockHours;
     });
+    for(const {slug,manual_status} of closedPaddocks){
+      const paddock=slug==="grande-voie"?"grande":slug;
+      hours[paddock]??={};
+      hours[paddock][dayName]={closed:true,open:"",close:"",status:manual_status};
+    }
   }
   return hours;
 }
@@ -4151,4 +4140,4 @@ export{
   ,sendUserPush,sendPaddockReservationCancellationPush
 };
 
-export { instrumentD1, createRequestDiagnostics, loadPlanning };
+export { instrumentD1, createRequestDiagnostics, loadPlanning, buildEffectivePaddockHoursForDate };

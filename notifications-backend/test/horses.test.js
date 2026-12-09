@@ -17,6 +17,8 @@ test('fondations chevaux sur D1 : migration, permissions, conservation, concurre
  const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response("ok")}}',d1Databases:{DB:'horses-test'},r2Buckets:['PRODUCT_IMAGES'],compatibilityDate:'2026-07-14'});
  t.after(()=>mf.dispose());const DB=await mf.getD1Database('DB'), PRODUCT_IMAGES=await mf.getR2Bucket('PRODUCT_IMAGES');
  for(const name of ['0001_users.sql','0002_paddocks.sql','0003_paddock_antiduplicates.sql','0004_paddock_requests.sql','0007_user_approvals.sql','0013_liberte_planning.sql','0020_hour_programs.sql','0021_hour_exceptions.sql','0015_stable_planning.sql','0016_staff_planning.sql','0018_planning_task_employees.sql'])await execute(DB,await read(name));
+ const schema=await readFile(new URL('../schema.sql',import.meta.url),'utf8');
+ await DB.prepare(schema.match(/CREATE TABLE IF NOT EXISTS spaces \([\s\S]*?\);/)[0]).run();
  await execute(DB,`INSERT INTO users(id,email,first_name,last_name,password_hash,password_salt,password_iterations,created_at,updated_at) VALUES(1,'one@test.invalid','One','Client','x','x',1,'now','now'),(2,'two@test.invalid','Two','Client','x','x',1,'now','now'),(3,'three@test.invalid','Three','Client','x','x',1,'now','now');
  INSERT INTO planning_horses(id,name,active,created_at,updated_at) VALUES(12,'Tornado',1,'now','now'),(18,'Utah',0,'now','now'),(99,'Supprimé',1,'now','now'); DELETE FROM planning_horses WHERE id=99;
  INSERT INTO planning_week_horses VALUES('2026-09-07',12,0);
@@ -96,6 +98,21 @@ test('fondations chevaux sur D1 : migration, permissions, conservation, concurre
   await call('/api/admin/planning/tasks/'+ownerTask.id,{method:'PATCH',body:{type:'repos'}});assert.ok(!(await events()).some(e=>e.sourceId===ownerTask.id));
   for(const type of ['longe','repos','autre']){const hidden=await create({type,description:'Test défaut'});assert.equal(hidden.pwaVisible,false);assert.ok(!(await events()).some(e=>e.sourceId===hidden.id));}
 
+ });
+ await t.test('le planning tablette renvoie les heures effectives de chaque date',async()=>{
+  const token='tablette-fixture';
+  const hash=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))).toString('base64');
+  await DB.prepare("INSERT INTO planning_kiosk_devices(label,token_hash,active,created_at,updated_at) VALUES('Tablette test',?,1,'now','now')").bind(hash).run();
+  await DB.prepare("INSERT INTO spaces(slug,label,position,manual_status,updated_at) VALUES('grande-voie','Grande voie',1,'hors-service','now')").run();
+  try{
+   const response=await call('/api/planning?week=2026-09-07',{token});
+   assert.equal(response.status,200,JSON.stringify(response));
+   assert.equal(Object.keys(response.data.paddockHoursByDate).length,7);
+   assert.deepEqual(response.data.paddockHoursByDate['2026-09-08'].grande.mardi,
+    {closed:true,open:'',close:'',status:'hors-service'});
+  }finally{
+   await DB.prepare("DELETE FROM spaces WHERE slug='grande-voie'").run();
+  }
  });
  await t.test('paddocks : sélection groupée, refus atomique, mouvement, concurrence, annulation et agrégation',async()=>{
   const hours=JSON.stringify(Object.fromEntries(['dimanche','lundi','mardi','mercredi','jeudi','vendredi','samedi'].map(day=>[day,{open:'08:00',close:'20:00',closed:false}])));

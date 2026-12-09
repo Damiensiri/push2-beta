@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   compatibleAlert,validateAlert,parisNow,isPushEnabled,sendRequestedPush,plainTextMessage,
   calculateStatus,publicSpace,publicSchedule,validateSpace,validateSchedules,timeToMinutes,findNextSpaceOpening,
-  applySpaceHourException,validateHourException,
+  applySpaceHourException,validateHourException,buildEffectivePaddockHoursForDate,
   validateScheduleException,
   spaceProgramFields,
   normalizeEmail,validatePassword,validateNewUser,hashPassword,verifyPassword,validatePaddockBooking,
@@ -11,6 +11,26 @@ import {
   validStaffMonth,staffMonthRange,staffMinutes,validateStaffShift,isStaffWeekStart,addIsoDays,
   parseIcsCalendar,googleCalendarIcalUrls
 } from "../src/worker.js";
+
+test("les plannings paddocks appliquent les exceptions et les fermetures manuelles",()=>{
+  const date="2026-12-10";
+  const open={closed:false,open:"08:00",close:"20:00"};
+  const base=[
+    {paddock:"grande",schedule_json:JSON.stringify({jeudi:open,vendredi:open})},
+    {paddock:"maison",schedule_json:JSON.stringify({jeudi:{closed:true}})}
+  ];
+  const closure={scope:"paddocks",targetSlug:"grande",manualStatus:"ferme",opensAt:"",closesAt:""};
+  const partial={...closure,opensAt:"12:00",closesAt:"14:00"};
+  assert.equal(buildEffectivePaddockHoursForDate(base,[],[closure],date).grande.jeudi.closed,true);
+  assert.deepEqual(buildEffectivePaddockHoursForDate(base,[],[partial],date).grande.jeudi.closedIntervals,
+    [{open:"12:00",close:"14:00",status:"ferme"}]);
+  assert.equal(buildEffectivePaddockHoursForDate(base,[],[{...partial,targetSlug:"maison"}],date).maison.jeudi.closed,true);
+  const closed=buildEffectivePaddockHoursForDate(base,[],[{...partial,manualStatus:"ouvert"}],date,
+    [{slug:"grande-voie",manual_status:"hors-service"}]);
+  assert.deepEqual(closed.grande.jeudi,{closed:true,open:"",close:"",status:"hors-service"});
+  assert.deepEqual(closed.grande.vendredi,open);
+  assert.deepEqual(buildEffectivePaddockHoursForDate(base,[],[],date).grande.jeudi,open);
+});
 
 test("un manège à deux créneaux passe en Prévu pendant la pause",async()=>{
   const env={DB:{prepare:()=>({all:async()=>({results:[{slug:"manege"}]})})}};

@@ -80,6 +80,19 @@
   line-height:1.2;
 }
 
+
+.status-periods{
+  display:block;
+  margin-top:5px;
+  color:#fff;
+  font-size:.78rem;
+  font-variant-numeric:tabular-nums;
+  line-height:1.2;
+}
+.status-period{
+  white-space:nowrap;
+}
+
 .middle{
   align-items:flex-start;
 }
@@ -135,7 +148,7 @@
     font-size:.92rem;
   }
 
-  .status-detail{
+  .status-detail,.status-periods{
     font-size:.76rem;
   }
 }
@@ -210,7 +223,13 @@
 const API='https://ecurie-notifications-beta.damiensiri-pro.workers.dev',ORDER=['carriere','manege','maison','grande-voie','beudot'],WORK=['carriere','manege'],PADDOCKS=['maison','grande-voie','beudot'],NAMES={carriere:'Carrière',manege:'Manège',maison:'Maison','grande-voie':'Grande voie',beudot:'Beudot'};let last='';const $=id=>document.getElementById(id);function esc(v){return String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'})[c])}function label(s){return s==='ouvert'?'Ouvert':s==='ferme'?'Fermé':s==='prevision'?'Prévu':s==='hors-service'?'Hors service':''}function cls(s){return s==='ouvert'?'open':s==='ferme'?'closed':s==='prevision'?'prevision':s==='hors-service'?'hors-service':''}function formatStatusTime(value){const match=String(value||'').match(/^(\d{2}):(\d{2})$/);return match?`${match[1]}h${match[2]}`:''}function transitionText(transition){if(!transition||!transition.type||!transition.time)return'';const time=formatStatusTime(transition.time);if(!time)return'';const offset=Number(transition.dayOffset)||0;let day='';if(offset===1)day=' demain';else if(offset>1){const date=new Date();date.setDate(date.getDate()+offset);day=' '+date.toLocaleDateString('fr-FR',{weekday:'long'})}return transition.type==='closing'?`Fermeture${day} à ${time}`:`Ouverture${day} à ${time}`}function yn(v){return v?`<span class="yn ${v==='oui'?'yes':'no'}">${v==='oui'?'OUI':'NON'}<\/span>`:''}function card(row){const work=WORK.includes(row.espace),detail=String(row.horaire_special||'').trim()||transitionText(row.transition),c=cls(row.statut_auto),status=`<span class="state ${c}"><span class="status-line"><span class="status-dot"><\/span>${label(row.statut_auto)}<\/span>${detail?`<span class="status-detail">${esc(detail)}<\/span>`:''}<\/span>`;return `<div class="top"><div class="name"><img src="image/${work?'travail':'paddock'}.svg" alt=""><span>${esc(NAMES[row.espace]||row.espace)}<\/span><\/div>${status}<\/div><div class="middle">${work?`<div class="metric">Liberté ${yn(row.liberte)}<\/div><div class="metric">Longe ${yn(row.longe)}<\/div>`:''}<\/div><div class="info">${esc(row.info||'')}<\/div>`}function iso(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}function stable(data,schedules,exceptions){const exception=exceptions.find(x=>String(x.date).slice(0,10)===iso()&&x.message),day=new Date().toLocaleDateString('fr-FR',{weekday:'long'}).toLowerCase(),schedule=schedules.find(x=>String(x.jour).toLowerCase()===day),hours=exception?.message||(schedule?`${schedule.ouvert} - ${schedule.ferme}`:'Horaires non définis'),home=data.find(x=>x.espace==='accueil'),alert=home?.alerte||'',urgent=String(home?.urgent).toLowerCase()==='oui';return `<div class="top"><div class="name"><img src="image/time.svg" alt=""><span>Horaires Écurie<\/span><\/div><strong>Aujourd’hui<\/strong><\/div><div class="stable-main"><div class="stable-time">${esc(hours)}<\/div><div class="stable-source">${exception?'Horaires adaptés':'Horaires habituels'}<\/div><div class="alert ${alert?'has':''} ${urgent?'urgent':''}">${alert?`<strong>Alerte :<\/strong> ${esc(alert)}`:'Aucune alerte'}<\/div><\/div>`}function render(data,schedules,exceptions){const key=JSON.stringify([data,schedules,exceptions]);if(key===last)return;last=key;for(const id of ORDER){const row=data.find(x=>x.espace===id),el=$(id);if(!row)continue;el.className='card '+cls(row.statut_auto);el.innerHTML=card(row)}$('stable').innerHTML=stable(data,schedules,exceptions);$('workMeta').textContent=`${WORK.filter(id=>data.find(x=>x.espace===id)?.statut_auto==='ouvert').length}/2 ouverts`;$('paddockMeta').textContent=`${PADDOCKS.filter(id=>data.find(x=>x.espace===id)?.statut_auto==='ouvert').length}/3 ouverts`}async function load(){try{const [a,b,c]=await Promise.all(['/api/statuses','/api/schedules','/api/exceptions'].map(path=>fetch(API+path,{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.json()})));render(a,b,c)}catch(e){$('date').textContent='Connexion aux données en attente'}}function tick(){const d=new Date();$('clock').textContent=d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});$('date').textContent=d.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'})}let tap=0;document.addEventListener('pointerup',()=>{const now=Date.now();if(now-tap<400)location.href='planning.html';tap=now});tick();setInterval(tick,1000);load();setInterval(load,60000);try{const ws=new WebSocket(API.replace('https','wss')+'/api/realtime');ws.onmessage=()=>load()}catch{}
     </script><script type="text/javascript">
 function yn(v,status){if(String(status||'').toLowerCase().trim()==='prevision')return'<span class="yn neutral">—<\/span>';return v?`<span class="yn ${v==='oui'?'yes':'no'}">${v==='oui'?'OUI':'NON'}<\/span>`:''}
-function card(row){const work=WORK.includes(row.espace),detail=String(row.horaire_special||'').trim()||transitionText(row.transition),c=cls(row.statut_auto),status=`<span class="state ${c}"><span class="status-line"><span class="status-dot"><\/span>${label(row.statut_auto)}<\/span>${detail?`<span class="status-detail">${esc(detail)}<\/span>`:''}<\/span>`;return `<div class="top"><div class="name"><img src="image/${work?'travail':'paddock'}.svg" alt=""><span>${esc(NAMES[row.espace]||row.espace)}<\/span><\/div>${status}<\/div><div class="middle">${work?`<div class="metric">Liberté ${yn(row.liberte,row.statut_auto)}<\/div><div class="metric">Longe ${yn(row.longe,row.statut_auto)}<\/div>`:''}<\/div><div class="info">${esc(row.info||'')}<\/div>`}
+function openingPeriodsHtml(periods){
+  if(!Array.isArray(periods)||periods.length<2)return '';
+  const ranges=periods.map(({opensAt,closesAt},index)=>`<span class="status-period">${index?'&amp; ':''}${esc(opensAt)}–${esc(closesAt)}</span>`).join(periods.length===2?'&nbsp;':'<wbr> ');
+  return `<span class="status-periods">${ranges}</span>`;
+}
+function card(row){
+  const work=WORK.includes(row.espace),detail=String(row.horaire_special||'').trim()||transitionText(row.transition),c=cls(row.statut_auto),status=`<span class="state ${c}"><span class="status-line"><span class="status-dot"><\/span>${label(row.statut_auto)}<\/span>${work?openingPeriodsHtml(row.openingPeriods):''}${detail?`<span class="status-detail">${esc(detail)}<\/span>`:''}<\/span>`;return `<div class="top"><div class="name"><img src="image/${work?'travail':'paddock'}.svg" alt=""><span>${esc(NAMES[row.espace]||row.espace)}<\/span><\/div>${status}<\/div><div class="middle">${work?`<div class="metric">Liberté ${yn(row.liberte,row.statut_auto)}<\/div><div class="metric">Longe ${yn(row.longe,row.statut_auto)}<\/div>`:''}<\/div><div class="info">${esc(row.info||'')}<\/div>`}
 load();
     </script>
   </body>
