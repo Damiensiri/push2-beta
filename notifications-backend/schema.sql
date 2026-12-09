@@ -320,6 +320,7 @@ CREATE TABLE IF NOT EXISTS orders (
   id INTEGER PRIMARY KEY AUTOINCREMENT, public_id TEXT NOT NULL UNIQUE, user_id INTEGER NOT NULL,
   source TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', comment TEXT NOT NULL DEFAULT '',
   total_cents INTEGER NOT NULL, billed INTEGER NOT NULL DEFAULT 0, billed_at TEXT,
+  manual_card_units INTEGER CHECK(manual_card_units BETWEEN 1 AND 999), card_credited_at TEXT,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
   FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
@@ -333,6 +334,23 @@ CREATE TABLE IF NOT EXISTS paddock_card_product (
   price_cents INTEGER NOT NULL, units INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1,
   updated_at TEXT NOT NULL
 );
+
+CREATE TRIGGER credit_manual_paddock_card_order
+AFTER UPDATE OF status ON orders
+WHEN NEW.manual_card_units IS NOT NULL
+  AND OLD.card_credited_at IS NULL
+  AND NEW.status = 'validated'
+BEGIN
+  INSERT INTO paddock_cards(user_id,total,remaining,created_at,updated_at)
+  VALUES(NEW.user_id,NEW.manual_card_units,NEW.manual_card_units,NEW.updated_at,NEW.updated_at)
+  ON CONFLICT(user_id) DO UPDATE SET
+    total=paddock_cards.remaining+excluded.total,
+    remaining=paddock_cards.remaining+excluded.remaining,
+    created_at=excluded.created_at,
+    updated_at=excluded.updated_at;
+
+  UPDATE orders SET card_credited_at=NEW.updated_at WHERE id=NEW.id;
+END;
 
 CREATE TABLE IF NOT EXISTS hour_exceptions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

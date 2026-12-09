@@ -1019,7 +1019,8 @@ export default{
             (SELECT remaining FROM paddock_cards WHERE user_id=users.id) AS paddock_card_remaining,
             (SELECT COUNT(*) FROM paddock_usages WHERE user_id=users.id AND mode='invoice') AS paddock_invoice_count,
             (SELECT COALESCE(SUM(total_cents),0) FROM orders WHERE user_id=users.id AND billed=0
-              AND status NOT IN ('refused','cancelled')) AS order_due_cents
+              AND status NOT IN ('refused','cancelled')
+              AND (manual_card_units IS NULL OR card_credited_at IS NOT NULL)) AS order_due_cents
             FROM users ORDER BY last_name,first_name`).all();
           return json(result.results.map(row=>({...publicUser(row),paddockCard:row.paddock_card_total===null?null:{
             total:Number(row.paddock_card_total),remaining:Number(row.paddock_card_remaining)},paddockInvoiceCount:Number(row.paddock_invoice_count),
@@ -1077,6 +1078,29 @@ export default{
             if(!id||!Number.isInteger(quantity)||quantity<1||quantity>99)return json({error:"Article invalide"},400,cors);
             quantities.set(id,(quantities.get(id)||0)+quantity);
           }
+          if(quantities.has("paddock-card")){
+            if(quantities.size!==1||quantities.get("paddock-card")!==1||status!=="pending"||billed){
+              return json({error:"Enregistrez une seule carte, dans une commande en attente et non facturée."},400,cors);
+            }
+            const offer=await env.DB.prepare("SELECT name,price_cents,units FROM paddock_card_product WHERE id=1 AND active=1").first();
+            if(!offer)return json({error:"La carte de mise en liberté est indisponible."},409,cors);
+            const now=new Date().toISOString();
+            const publicId=`MC${crypto.randomUUID().replaceAll("-","").slice(0,16)}`;
+            const [created]=await env.DB.batch([
+              env.DB.prepare(`INSERT INTO orders(public_id,user_id,source,status,comment,total_cents,billed,manual_card_units,created_at,updated_at)
+                SELECT ?,?,'panier','pending',?,?,0,?,?,?
+                WHERE NOT EXISTS (SELECT 1 FROM orders WHERE user_id=? AND status='pending' AND manual_card_units IS NOT NULL)`)
+                .bind(publicId,user.id,comment,offer.price_cents,offer.units,now,now,user.id),
+              env.DB.prepare(`INSERT INTO order_items(order_id,product_id,name,unit_price_cents,quantity,line_total_cents)
+                SELECT id,'paddock-card',?,?,1,? FROM orders WHERE public_id=?`)
+                .bind(offer.name,offer.price_cents,offer.price_cents,publicId)
+            ]);
+            if(!created.meta.changes)return json({error:"Ce client a déjà une commande de carte en attente."},409,cors);
+            const order=(await loadOrders(env,"WHERE o.public_id=?",[publicId]))[0];
+            await notifyRealtime(env,"orders");
+            const email=sendEmail?await sendOrderEmail(env,"order_confirmation",order,user):{requested:false,sent:false};
+            return json({order,email},201,cors);
+          }
           const products=await Promise.all([...quantities.keys()].map(id=>env.DB.prepare(
             "SELECT id,name,price_cents,category FROM catalog_products WHERE id=? AND active=1").bind(id).first()));
           if(products.some(product=>!product))return json({error:"Un article n’est plus disponible"},409,cors);
@@ -1104,7 +1128,8 @@ export default{
               FROM paddock_usages pu JOIN users u ON u.id=pu.user_id
               WHERE pu.mode='invoice'
               ORDER BY u.last_name,u.first_name,pu.usage_date,pu.id`).all(),
-            loadOrders(env,"WHERE o.billed=0 AND o.status NOT IN ('refused','cancelled')",[])
+            loadOrders(env,`WHERE o.billed=0 AND o.status NOT IN ('refused','cancelled')
+              AND (o.manual_card_units IS NULL OR o.card_credited_at IS NOT NULL)`,[])
           ]);
           const customers=new Map();
           const ensureCustomer=(userId,customer)=>{
@@ -1225,11 +1250,31 @@ export default{
           const billed=input.billed===undefined?current.billed:Boolean(input.billed);
           if(!["pending","validated","refused","ready","completed","cancelled"].includes(status))return json({error:"Statut invalide"},400,cors);
           if(comment.length>500)return json({error:"Commentaire trop long"},400,cors);
+          if(current.manualCardUnits){
+            if(current.cardCreditedAt&&["pending","refused","cancelled"].includes(status)){
+              return json({error:"Cette commande a déjà crédité la carte et ne peut pas être annulée ici."},409,cors);
+            }
+            if(!current.cardCreditedAt&&(billed||["ready","completed"].includes(status))){
+              return json({error:"Validez d’abord la carte pour créditer le client et l’inscrire à facturer."},409,cors);
+            }
+          }
           const now=new Date().toISOString();
-          await env.DB.prepare(`UPDATE orders SET status=?,comment=?,billed=?,billed_at=?,updated_at=? WHERE id=?`)
-            .bind(status,comment,billed?1:0,billed?(current.billedAt||now):null,now,current.id).run();
+          const update=env.DB.prepare(`UPDATE orders SET status=?,comment=?,billed=?,billed_at=?,updated_at=?
+            WHERE id=? AND (?=0 OR (updated_at=? AND status=? AND card_credited_at IS ?))`)
+            .bind(status,comment,billed?1:0,billed?(current.billedAt||now):null,now,current.id,
+              current.manualCardUnits?1:0,current.updatedAt,current.status,current.cardCreditedAt||null);
+          try{
+            const result=await update.run();
+            if(!result.meta.changes)return json({error:"La commande a changé. Actualisez la liste."},409,cors);
+          }catch(error){
+            if(current.manualCardUnits&&String(error?.message||"").includes("total BETWEEN 1 AND 999")){
+              return json({error:"Le solde de la carte dépasserait 999 mises."},409,cors);
+            }
+            throw error;
+          }
           const updated=(await loadOrders(env,"WHERE o.id=?",[current.id]))[0];
           await notifyRealtime(env,"orders");
+          if(!current.cardCreditedAt&&updated.cardCreditedAt)await notifyRealtime(env,"paddock-accounts");
           let email={requested:false,sent:false};
           if(status!==current.status){
             const user=await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(updated.userId).first();
@@ -1482,7 +1527,8 @@ export default{
         if(request.method==="GET"&&userDetailsMatch){
           const user=await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(Number(userDetailsMatch[1])).first();
           if(!user)return json({error:"Utilisateur introuvable"},404,cors);
-          const orders=await loadOrders(env,"WHERE o.user_id=?",[user.id]);
+          const orders=await loadOrders(env,`WHERE o.user_id=?
+            AND (o.manual_card_units IS NULL OR o.card_credited_at IS NOT NULL)`,[user.id]);
           return json({user:publicUser(user),...await loadPaddockAccount(env,user.id),orders,
             orderDue:orders.filter(order=>!order.billed&&!['refused','cancelled'].includes(order.status))
               .reduce((sum,order)=>sum+order.total,0)},200,cors);
@@ -3722,7 +3768,7 @@ function validateCatalogProduct(input,requireId){
 
 async function loadOrders(env,whereClause,bindings){
   const statement=env.DB.prepare(`SELECT o.id,o.public_id,o.user_id,o.source,o.status,o.comment,o.total_cents,o.billed,
-    o.billed_at,o.created_at,o.updated_at,u.first_name,u.last_name,u.email
+    o.billed_at,o.created_at,o.updated_at,u.first_name,u.last_name,u.email,o.manual_card_units,o.card_credited_at
     FROM orders o JOIN users u ON u.id=o.user_id ${whereClause} ORDER BY o.created_at DESC,o.id DESC`);
   const rows=(bindings.length?await statement.bind(...bindings).all():await statement.all()).results;
   if(!rows.length)return[];
@@ -3743,6 +3789,7 @@ async function loadOrders(env,whereClause,bindings){
   return rows.map(row=>({id:Number(row.id),publicId:row.public_id,userId:Number(row.user_id),source:row.source,status:row.status,
       comment:row.comment||"",total:Number(row.total_cents)/100,billed:Boolean(row.billed),billedAt:row.billed_at||null,
       createdAt:row.created_at,updatedAt:row.updated_at,customer:{firstName:row.first_name,lastName:row.last_name,email:row.email},
+      ...(row.manual_card_units?{manualCardUnits:Number(row.manual_card_units),cardCreditedAt:row.card_credited_at||null}:{}),
       items:itemsByOrder.get(Number(row.id))||[]}));
 }
 
