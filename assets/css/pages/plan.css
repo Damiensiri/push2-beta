@@ -339,6 +339,17 @@
   text-shadow:0 1px 10px rgba(0,0,0,.20);
 }
 
+#creneaux{
+  margin-top:3px;
+  font-variant-numeric:tabular-nums;
+  font-weight:700;
+}
+
+#creneaux.single-line,
+#creneaux span{
+  white-space:nowrap;
+}
+
 #horaire{
   margin-top:3px;
   font-size:14px;

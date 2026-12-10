@@ -31,6 +31,7 @@ const panel=document.getElementById("panel");
 const panelTitle=document.getElementById("panelTitle");
 const statut=document.getElementById("statut");
 const horaire=document.getElementById("horaire");
+const creneaux=document.getElementById("creneaux");
 const info=document.getElementById("info");
 const liberte=document.getElementById("liberte");
 const longe=document.getElementById("longe");
@@ -64,6 +65,24 @@ day=" "+date.toLocaleDateString("fr-FR",{weekday:"long"});
 return transition.type==="closing"?`Fermeture${day} à ${time}`:`Ouverture${day} à ${time}`;
 }
 
+function renderOpeningPeriods(periods){
+const intervals=Array.isArray(periods)?periods.map(({opensAt,closesAt})=>`${opensAt}–${closesAt}`):[];
+creneaux.hidden=intervals.length===0;
+creneaux.classList.toggle("single-line",intervals.length===2);
+if(intervals.length<=2){
+  creneaux.textContent=intervals.join("\u00a0&\u00a0");
+}else{
+  creneaux.replaceChildren();
+  intervals.forEach((interval,index)=>{
+    const range=document.createElement("span");
+    range.textContent=index?`&\u00a0${interval}`:interval;
+    if(index) creneaux.append(document.createElement("wbr")," ");
+    creneaux.append(range);
+  });
+}
+return intervals.length>0;
+}
+
 function loadData(){
 fetch(SHEET_URL+"?t="+Date.now(),{cache:"no-store"})
 .then(r=>{
@@ -75,6 +94,7 @@ DATA=d;
 localStorage.setItem(CACHE_KEY,JSON.stringify(d));
 localStorage.setItem(CACHE_CONFIRMED_AT_KEY,String(Date.now()));
 renderIcons(d);
+if(panel.classList.contains("active")) renderSpace(panel.dataset.espace);
 if(syncPending) confirmSync();
 })
 .catch(()=>{
@@ -156,12 +176,10 @@ window.addEventListener("online",()=>{
 if(syncPending) loadData();
 });
 
-function openSpace(espace){
-
-setPanelIcon(espace);
+function renderSpace(espace){
 
 const e=DATA.find(x=>x.espace===espace);
-if(!e) return;
+if(!e) return false;
 
 panelTitle.innerText=formatTitle(e.espace);
 
@@ -184,26 +202,14 @@ const statusColors={"ouvert":"#33d17a","prevision":"#ffb23f","ferme":"#ff4d4d","
 statut.innerText=STATUS_LABELS[status]||"---";
 statut.style.color=statusColors[status]||"";
 
-horaire.innerText=(e.horaire_special||"").trim()||transitionText(e.transition);
-horaire.hidden=!horaire.innerText;
+const hasPeriods=renderOpeningPeriods(e.openingPeriods);
+const transition=transitionText(e.transition);
+horaire.textContent=hasPeriods?transition:(e.horaire_special||"").trim()||transition;
+horaire.hidden=!horaire.textContent;
 
 info.innerText=e.info||"Aucune info";
 
-/* couleur halo */
-
-let color=statusColors[status]||"#33d17a";
-
-haloCircle.style.stroke=color;
-
-/* animation halo */
-
-haloCircle.style.transition="none";
-haloCircle.style.strokeDashoffset="188";
-
-setTimeout(()=>{
-haloCircle.style.transition="stroke-dashoffset 0.9s ease";
-haloCircle.style.strokeDashoffset="0";
-},50);
+haloCircle.style.stroke=statusColors[status]||"#33d17a";
 
 /* options */
 
@@ -238,8 +244,20 @@ reserveBox.style.display="block";
 reserveBox.style.display="none";
 }
 
-panel.classList.add("active");
+return true;
+}
 
+function openSpace(espace){
+if(!renderSpace(espace)) return;
+setPanelIcon(espace);
+panel.dataset.espace=espace;
+haloCircle.style.transition="none";
+haloCircle.style.strokeDashoffset="188";
+setTimeout(()=>{
+  haloCircle.style.transition="stroke-dashoffset 0.9s ease";
+  haloCircle.style.strokeDashoffset="0";
+},50);
+panel.classList.add("active");
 }
 
 closePanel.onclick=()=>panel.classList.remove("active");

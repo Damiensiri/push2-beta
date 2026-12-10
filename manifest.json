@@ -3,7 +3,7 @@
   "short_name": "Ecurie DSIRI",
   "description": "Application officielle de l'Écurie Damien Siri.",
   "id": "./",
-  "start_url": "./index.html?v=20261209-tablette-paddocks-beta1",
+  "start_url": "./index.html?v=20261210-plan-horaires-beta1",
   "scope": "./",
   "display": "standalone",
   "display_override": [
