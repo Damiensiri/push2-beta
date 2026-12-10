@@ -51,8 +51,11 @@ export async function loadActivityReport(db,days,now=new Date()){
   const [accountsResult,pagesResult]=await Promise.all([
     db.prepare(`SELECT id,first_name,last_name,email,last_login_at FROM users
       WHERE COALESCE(approval_status,'approved')='approved' ORDER BY last_name COLLATE NOCASE,first_name COLLATE NOCASE`).all(),
-    db.prepare(`SELECT user_id,page,COUNT(*) AS visits,SUM(active_seconds) AS active_seconds,MAX(last_seen_at) AS last_seen_at
-      FROM pwa_page_visits WHERE started_at>=? GROUP BY user_id,page`).bind(since).all()
+    db.prepare(`SELECT user_id,page,COUNT(*) AS visits,
+      SUM(MIN(active_seconds,MAX(0,unixepoch(last_seen_at)-unixepoch(?)))) AS active_seconds,
+      MAX(last_seen_at) AS last_seen_at
+      FROM pwa_page_visits WHERE started_at>=? AND last_seen_at>=? GROUP BY user_id,page`)
+      .bind(since,new Date(now.getTime()-RETENTION_DAYS*DAY_MS).toISOString(),since).all()
   ]);
   const accounts=new Map(accountsResult.results.map(row=>[row.id,{
     id:row.id,name:[row.first_name,row.last_name].join(" "),email:row.email,lastLoginAt:row.last_login_at,
@@ -66,11 +69,14 @@ export async function loadActivityReport(db,days,now=new Date()){
     if(!account.lastSeenAt||row.last_seen_at>account.lastSeenAt)account.lastSeenAt=row.last_seen_at;
     account.pages.push({name:PAGE_NAMES.get(row.page)||row.page,visits:row.visits,activeSeconds:row.active_seconds});
   }
-  for(const account of accounts.values()){
+  const sinceTime=Date.parse(since);
+  const recentTime=account=>Math.max(Date.parse(account.lastLoginAt)||0,Date.parse(account.lastSeenAt)||0);
+  const recentAccounts=[...accounts.values()].filter(account=>recentTime(account)>=sinceTime);
+  for(const account of recentAccounts){
     account.pages.sort((a,b)=>b.activeSeconds-a.activeSeconds||b.visits-a.visits||a.name.localeCompare(b.name,"fr"));
   }
-  return {accounts:[...accounts.values()].sort((a,b)=>(b.lastSeenAt||"").localeCompare(a.lastSeenAt||"")||
-    (b.lastLoginAt||"").localeCompare(a.lastLoginAt||""))};
+  recentAccounts.sort((a,b)=>recentTime(b)-recentTime(a));
+  return {accounts:recentAccounts};
 }
 
 export function pruneActivity(db,now){

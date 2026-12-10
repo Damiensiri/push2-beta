@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {Miniflare} from "miniflare";
 import worker from "../src/worker.js";
-import {pruneActivity,savePageVisit} from "../src/pwa-activity.js";
+import {loadActivityReport,pruneActivity,savePageVisit} from "../src/pwa-activity.js";
 
 test("les ouvertures sont liées à la session et visibles uniquement dans Backstage",async t=>{
   const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response("ok")}}',d1Databases:{DB:"activity-test"},compatibilityDate:"2026-07-14"});
@@ -46,7 +46,20 @@ test("les ouvertures sont liées à la session et visibles uniquement dans Backs
   assert.ok(accounts[0].lastSeenAt>=lastLoginAt);
   assert.equal(accounts[0].visits,1);
   assert.deepEqual(accounts[0].pages,[{name:"Mes chevaux",visits:1,activeSeconds:30}]);
-  assert.equal(accounts[1].visits,0);
+  assert.equal(accounts.length,1);
+  const now=new Date();
+  const recentLogin=new Date(now.getTime()-90_000).toISOString();
+  await DB.prepare("UPDATE users SET last_login_at=? WHERE id=2").bind(recentLogin).run();
+  const recent=await loadActivityReport(DB,1,now);
+  assert.deepEqual(recent.accounts.map(account=>account.id),[1,2]);
+  assert.equal(recent.accounts[1].visits,0);
+  const newestLogin=new Date(now.getTime()+60_000);
+  await DB.prepare("UPDATE users SET last_login_at=? WHERE id=2").bind(newestLogin.toISOString()).run();
+  const recentlySignedIn=await loadActivityReport(DB,1,newestLogin);
+  assert.deepEqual(recentlySignedIn.accounts.map(account=>account.id),[2,1]);
+  const tomorrow=new Date(now.getTime()+86_400_000+30_000);
+  assert.deepEqual((await loadActivityReport(DB,1,tomorrow)).accounts.map(account=>account.id),[2]);
+  assert.equal((await loadActivityReport(DB,1,new Date(tomorrow.getTime()+60_000))).accounts.length,0);
   assert.equal((await call("/api/admin/activity?days=31",{token:env.ADMIN_TOKEN})).status,400);
   await pruneActivity(DB,new Date());
   assert.equal((await DB.prepare("SELECT COUNT(*) AS count FROM pwa_page_visits").first()).count,1);
