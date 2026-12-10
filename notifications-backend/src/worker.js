@@ -1,6 +1,7 @@
 import {handleHorseHealth,processHorseReminders,resolveHealthMail} from './horse-health.js';
 import {validateBookingHorses,bookingHorseInsert,bookingHorseOptions,bookingHorsesJson,paddockLabelSql} from './paddock-horses.js';
 import { handleHorses, planningEvent } from './horses.js';
+import {validatePageVisit,savePageVisit,loadActivityReport,pruneActivity} from './pwa-activity.js';
 const JSON_HEADERS={
   "content-type":"application/json; charset=utf-8",
   "cache-control":"no-store",
@@ -10,6 +11,7 @@ const JSON_HEADERS={
 export default{
   async scheduled(controller,env,ctx){
     if(controller.cron==='0 7 * * *'){
+      ctx.waitUntil(pruneActivity(env.DB,new Date(controller.scheduledTime)));
       const request=new Request('https://internal/api/cron/horse-health'),diagnostics=createRequestDiagnostics(request,new URL(request.url));
       ctx.waitUntil(processHorseReminders({...env,DB:instrumentD1(env.DB,diagnostics)},new Date(controller.scheduledTime))
         .then(result=>console.log(JSON.stringify({type:'horse-health-cron',...result}))).finally(()=>logRequestDiagnostics(diagnostics,ctx)));
@@ -117,6 +119,16 @@ export default{
         const headers={...cors,"content-type":object.httpMetadata?.contentType||"image/webp",
           "cache-control":"public, max-age=31536000, immutable","etag":object.httpEtag};
         return new Response(object.body,{headers});
+      }
+
+      if(request.method==="POST"&&url.pathname==="/api/activity"){
+        const viewer=await authenticatedUser(request,env);
+        if(!viewer)return json({error:"Non autorisé"},401,cors);
+        const input=await readJson(request).catch(()=>null);
+        const visit=validatePageVisit(input);
+        if(!visit)return json({error:"Activité invalide"},400,cors);
+        await savePageVisit(env.DB,viewer.id,visit);
+        return new Response(null,{status:204,headers:{...cors,"cache-control":"no-store"}});
       }
 
       if(request.method==="POST"&&url.pathname==="/api/auth/login"){
@@ -621,6 +633,12 @@ export default{
 
       if(url.pathname.startsWith("/api/admin/")){
         if(!isAdmin(request,env))return json({error:"Non autorisé"},401,cors);
+
+        if(request.method==="GET"&&url.pathname==="/api/admin/activity"){
+          const days=Number(url.searchParams.get("days")??7);
+          if(![1,7,30].includes(days))return json({error:"Période invalide"},400,cors);
+          return json(await loadActivityReport(env.DB,days),200,cors);
+        }
 
         const grandRangLinkMatch=url.pathname.match(/^\/api\/admin\/users\/(\d+)\/grand-rang-link$/);
         if(grandRangLinkMatch&&request.method==="GET"){

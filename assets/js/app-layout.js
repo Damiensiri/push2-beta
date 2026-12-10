@@ -45,6 +45,8 @@
       const data=await response.json();
       document.documentElement.classList.remove("auth-checking");
       initializePushIdentity(data.user);
+      const activityUrl=new URL(`pwa-activity.js?v=${encodeURIComponent(layoutVersion)}`,layoutScriptUrl);
+      import(activityUrl.href).then(({trackPageActivity})=>trackPageActivity(authToken)).catch(()=>{});
     }).catch(()=>{
       localStorage.removeItem("ecurie_beta_session");
       location.replace("connexion.html");
