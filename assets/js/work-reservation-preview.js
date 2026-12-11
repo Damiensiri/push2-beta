@@ -27,7 +27,10 @@ window.WorkReservationPreview=(()=>{
       }
       list.append(term,description);
     }
-    target.append(heading,list);
+    const note=document.createElement("p");
+    note.className="work-reservation-note";
+    note.textContent="Indicatif susceptible à changement sans préavis";
+    target.append(heading,list,note);
   }
 
   return {lines,render};
