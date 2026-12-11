@@ -1,3 +1,4 @@
+import {reservationWeekStart,validateWorkReservations,loadWorkReservationWeek,saveWorkReservationWeek,loadPublicWorkReservations} from "./work-reservations.js";
 import {handleHorseHealth,processHorseReminders,resolveHealthMail} from './horse-health.js';
 import {validateBookingHorses,bookingHorseInsert,bookingHorseOptions,bookingHorsesJson,paddockLabelSql} from './paddock-horses.js';
 import { handleHorses, planningEvent } from './horses.js';
@@ -638,6 +639,20 @@ export default{
           const days=Number(url.searchParams.get("days")??7);
           if(![1,7,30].includes(days))return json({error:"Période invalide"},400,cors);
           return json(await loadActivityReport(env.DB,days),200,cors);
+        }
+
+        if(url.pathname==="/api/admin/work-reservations"&&["GET","PUT"].includes(request.method)){
+          const now=parisNow();
+          const week=url.searchParams.get("week")??reservationWeekStart(now.date);
+          if(!validWeekStart(week)||addIsoDays(week,0)!==week)return json({error:"Semaine invalide."},400,cors);
+          if(request.method==="PUT"){
+            const input=validateWorkReservations(await readJson(request).catch(()=>null),week);
+            if(input.error)return json(input,400,cors);
+            const saved=await saveWorkReservationWeek(env.DB,week,input,now.iso);
+            if(!saved)return json({error:"Cette semaine a été modifiée ailleurs. Copiez vos changements, puis rechargez la semaine."},409,cors);
+            if(input.publish)await notifyRealtime(env,"statuses");
+          }
+          return json(await loadWorkReservationWeek(env.DB,week,now.date),200,cors);
         }
 
         const grandRangLinkMatch=url.pathname.match(/^\/api\/admin\/users\/(\d+)\/grand-rang-link$/);
@@ -2101,11 +2116,12 @@ async function loadPublicStatuses(env,date=new Date(),dateOverride=""){
   const effectiveDate=dateOverride||parisDateTime(date).date;
   const effectiveDay=dayNumberFromIsoDate(effectiveDate)||paris.day;
   const tomorrow=addIsoDays(effectiveDate,1);
-  const [spacesResult,schedulesResult,activityOptions,alert]=await Promise.all([
+  const [spacesResult,schedulesResult,activityOptions,alert,workReservations]=await Promise.all([
     env.DB.prepare("SELECT * FROM spaces ORDER BY position").all(),
     loadEffectiveSpaceSchedulesByDateRange(env,[effectiveDate,tomorrow]),
     loadEffectiveActivityOptions(env,effectiveDate),
-    env.DB.prepare("SELECT message,urgent FROM home_alert WHERE id=1").first()
+    env.DB.prepare("SELECT message,urgent FROM home_alert WHERE id=1").first(),
+    loadPublicWorkReservations(env.DB,effectiveDate)
   ]);
   const scheduleMap=new Map((schedulesResult[effectiveDate]||[]).map(row=>[`${row.space_slug}:${row.day}`,row]));
   const tomorrowMap=new Map((schedulesResult[tomorrow]||[]).map(row=>[`${row.space_slug}:${row.day}`,row]));
@@ -2114,7 +2130,9 @@ async function loadPublicStatuses(env,date=new Date(),dateOverride=""){
     const schedule=scheduleMap.get(`${space.slug}:${effectiveDay}`)||null;
     const nextOpening=findNextSpaceOpeningFromMaps(scheduleMap,tomorrowMap,space.slug,effectiveDay,paris.minutes);
     const activity=activityOptions[space.slug]||null;
-    rows.push(publicSpace(schedule?{...space,...spaceProgramFields(schedule,space)}:space,schedule,paris.minutes,nextOpening,activity));
+    const row=publicSpace(schedule?{...space,...spaceProgramFields(schedule,space)}:space,schedule,paris.minutes,nextOpening,activity);
+    if(workReservations[space.slug]?.length)row.reservationDays=workReservations[space.slug];
+    rows.push(row);
   }
   rows.push({
     espace:"accueil",statut_manuel:"",statut_auto:"ferme",liberte:"",longe:"",info:"",

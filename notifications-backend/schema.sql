@@ -376,3 +376,10 @@ CREATE TABLE IF NOT EXISTS pwa_page_visits (
   PRIMARY KEY (user_id, visit_id)
 );
 CREATE INDEX IF NOT EXISTS idx_pwa_page_visits_started_at ON pwa_page_visits(started_at);
+CREATE TABLE IF NOT EXISTS work_reservation_weeks (
+  week_start TEXT PRIMARY KEY NOT NULL,
+  draft_json TEXT NOT NULL DEFAULT '[]',
+  published_json TEXT,
+  published_at TEXT,
+  revision INTEGER NOT NULL DEFAULT 1
+);

@@ -1,0 +1,14 @@
+.work-reservation-preview[hidden] { display: none; }
+.work-reservation-preview { font-size: .82rem; line-height: 1.4; }
+.work-reservation-heading { display: block; margin-bottom: 4px; }
+.work-reservation-preview dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 10px;
+  margin: 0;
+}
+.work-reservation-preview dt { opacity: .84; }
+.work-reservation-preview dd { display: flex; flex-wrap: wrap; gap: 0 8px; margin: 0; font-variant-numeric: tabular-nums; }
+.work-reservation-preview dd span { white-space: nowrap; }
+.card > .work-reservation-preview { margin-top: 12px; padding: 9px 12px; border: 1px solid #ffffff25; border-radius: 14px; background: #101d304f; }
+.row.work-reservation-preview { color: #f0f7fc; }

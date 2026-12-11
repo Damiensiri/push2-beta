@@ -1,0 +1,34 @@
+window.WorkReservationPreview=(()=>{
+  const dateFormat=new Intl.DateTimeFormat("fr-FR",{weekday:"short",day:"numeric",month:"short",timeZone:"UTC"});
+
+  function lines(days){
+    return (days||[]).map(({date,slots})=>({
+      date:dateFormat.format(new Date(date+"T12:00:00Z")),
+      times:slots.map(({start,finish})=>`${start}–${finish}`)
+    }));
+  }
+
+  function render(target,days){
+    target.replaceChildren();
+    target.hidden=!days?.length;
+    if(target.hidden)return;
+    const heading=document.createElement("strong");
+    heading.className="work-reservation-heading";
+    heading.textContent="Réservations";
+    const list=document.createElement("dl");
+    for(const {date,times} of lines(days)){
+      const term=document.createElement("dt");
+      term.textContent=date;
+      const description=document.createElement("dd");
+      for(const time of times){
+        const range=document.createElement("span");
+        range.textContent=time;
+        description.append(range);
+      }
+      list.append(term,description);
+    }
+    target.append(heading,list);
+  }
+
+  return {lines,render};
+})();

@@ -99,6 +99,7 @@ el.hidden=!el.innerText
 
 const info=document.getElementById(espace+"-info")
 info.innerText=row.info || ""
+WorkReservationPreview.render(document.getElementById(espace+"-reservations"),row.reservationDays)
 
 let schedule=document.getElementById(espace+"-creneaux")
 if(!schedule && periods.length){
