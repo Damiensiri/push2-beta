@@ -13,4 +13,4 @@
 .card > .work-reservation-preview { margin-top: 12px; padding: 9px 12px; border: 1px solid #ffffff25; border-radius: 14px; background: #101d304f; }
 .row.work-reservation-preview { color: #f0f7fc; }
 
-.work-reservation-note { margin: 7px 0 0; font-size: .75rem; opacity: .9; }
+.work-reservation-note { margin: 7px 0 0; font-size: .75rem; font-style: italic; text-align: right; opacity: .9; }
