@@ -207,7 +207,8 @@ const transition=transitionText(e.transition);
 horaire.textContent=hasPeriods?transition:(e.horaire_special||"").trim()||transition;
 horaire.hidden=!horaire.textContent;
 
-info.innerText=e.info||"Aucune info";
+info.textContent=(e.info||"").trim();
+document.getElementById("spaceInfoRow").hidden=!info.textContent;
 WorkReservationPreview.render(document.getElementById("spaceReservations"),e.reservationDays);
 
 haloCircle.style.stroke=statusColors[status]||"#33d17a";

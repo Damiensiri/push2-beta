@@ -1,4 +1,4 @@
-import {reservationWeekStart,validateWorkReservations,loadWorkReservationWeek,saveWorkReservationWeek,loadPublicWorkReservations} from "./work-reservations.js";
+import {isWorkReservationSpace,reservationWeekStart,validateWorkReservations,loadWorkReservationWeek,saveWorkReservationWeek,loadPublicWorkReservations} from "./work-reservations.js";
 import {handleHorseHealth,processHorseReminders,resolveHealthMail} from './horse-health.js';
 import {validateBookingHorses,bookingHorseInsert,bookingHorseOptions,bookingHorsesJson,paddockLabelSql} from './paddock-horses.js';
 import { handleHorses, planningEvent } from './horses.js';
@@ -644,15 +644,17 @@ export default{
         if(url.pathname==="/api/admin/work-reservations"&&["GET","PUT"].includes(request.method)){
           const now=parisNow();
           const week=url.searchParams.get("week")??reservationWeekStart(now.date);
+          const space=url.searchParams.get("space");
+          if(space!==null&&!isWorkReservationSpace(space))return json({error:"Espace invalide."},400,cors);
           if(!validWeekStart(week)||addIsoDays(week,0)!==week)return json({error:"Semaine invalide."},400,cors);
           if(request.method==="PUT"){
-            const input=validateWorkReservations(await readJson(request).catch(()=>null),week);
+            const input=validateWorkReservations(await readJson(request).catch(()=>null),week,space);
             if(input.error)return json(input,400,cors);
-            const saved=await saveWorkReservationWeek(env.DB,week,input,now.iso);
+            const saved=await saveWorkReservationWeek(env.DB,week,input,now.iso,space);
             if(!saved)return json({error:"Cette semaine a été modifiée ailleurs. Copiez vos changements, puis rechargez la semaine."},409,cors);
             if(input.publish)await notifyRealtime(env,"statuses");
           }
-          return json(await loadWorkReservationWeek(env.DB,week,now.date),200,cors);
+          return json(await loadWorkReservationWeek(env.DB,week,now.date,space),200,cors);
         }
 
         const grandRangLinkMatch=url.pathname.match(/^\/api\/admin\/users\/(\d+)\/grand-rang-link$/);

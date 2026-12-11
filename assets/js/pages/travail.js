@@ -98,7 +98,8 @@ el.innerText=periods.length?transition:(row.horaire_special || "").trim() || tra
 el.hidden=!el.innerText
 
 const info=document.getElementById(espace+"-info")
-info.innerText=row.info || ""
+info.textContent=(row.info || "").trim()
+info.hidden=!info.textContent
 WorkReservationPreview.render(document.getElementById(espace+"-reservations"),row.reservationDays)
 
 let schedule=document.getElementById(espace+"-creneaux")

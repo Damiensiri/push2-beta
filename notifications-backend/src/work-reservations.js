@@ -17,7 +17,15 @@ function followingWeek(week){
   return isoDate(date);
 }
 
-export function validateWorkReservations(input,week){
+export function isWorkReservationSpace(space){
+  return Object.hasOwn(SPACE_NAMES,space);
+}
+
+function sortSlots(slots){
+  return slots.sort((a,b)=>a.date.localeCompare(b.date)||a.space.localeCompare(b.space)||a.start.localeCompare(b.start));
+}
+
+export function validateWorkReservations(input,week,scope=null){
   const {slots,revision,publish}=input||{};
   if(!Array.isArray(slots)||!Number.isSafeInteger(revision)||revision<0||typeof publish!=="boolean"){
     return {error:"Programmation invalide."};
@@ -28,7 +36,7 @@ export function validateWorkReservations(input,week){
     const {date,space,start,finish}=slot||{};
     const parsed=new Date(date+"T12:00:00Z");
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(parsed.getTime())||isoDate(parsed)!==date||
-      date<week||date>=end||!Object.hasOwn(SPACE_NAMES,space)){
+      date<week||date>=end||!isWorkReservationSpace(space)||(scope&&space!==scope)){
       return {error:"Choisissez un espace et un jour de cette semaine."};
     }
     if(!TIME.test(start)||!TIME.test(finish)||start>=finish){
@@ -36,7 +44,7 @@ export function validateWorkReservations(input,week){
     }
     clean.push({date,space,start,finish});
   }
-  clean.sort((a,b)=>a.date.localeCompare(b.date)||a.space.localeCompare(b.space)||a.start.localeCompare(b.start));
+  sortSlots(clean);
   for(let i=1;i<clean.length;i++){
     const slot=clean[i],previous=clean[i-1];
     if(previous.date===slot.date&&previous.space===slot.space&&previous.finish>slot.start){
@@ -46,34 +54,56 @@ export function validateWorkReservations(input,week){
   return {slots:clean,revision,publish};
 }
 
-export async function loadWorkReservationWeek(db,week,today){
+function slotsFor(row,field,space=null){
+  const slots=JSON.parse(row?.[field]||"[]");
+  return space?slots.filter(slot=>slot.space===space):slots;
+}
+
+function spaceState(row,space){
+  const slots=slotsFor(row,"draft_json",space);
+  const publishedAt=(space?row?.[`${space}_published_at`]:row?.published_at)||null;
+  const pending=JSON.stringify(slots)!==JSON.stringify(slotsFor(row,"published_json",space));
+  return {slots,publishedAt,pending};
+}
+
+function mergeSlots(row,field,space,slots){
+  const untouched=space?slotsFor(row,field).filter(slot=>slot.space!==space):[];
+  return JSON.stringify(sortSlots([...untouched,...slots]));
+}
+
+export async function loadWorkReservationWeek(db,week,today,space=null){
   const currentWeek=reservationWeekStart(today);
   const nextWeek=followingWeek(currentWeek);
   const rows=await db.prepare("SELECT * FROM work_reservation_weeks WHERE week_start IN (?,?)")
     .bind(week,nextWeek).all();
   const row=rows.results.find(item=>item.week_start===week);
-  const next=rows.results.find(item=>item.week_start===nextWeek);
-  return {
-    week,today,currentWeek,nextWeek,
-    nextWeekNeedsValidation:!next?.published_at||next.draft_json!==next.published_json,
-    slots:JSON.parse(row?.draft_json||"[]"),revision:row?.revision||0,
-    publishedAt:row?.published_at||null,
-    pending:Boolean(row&&row.draft_json!==row.published_json)
+  const next=spaceState(rows.results.find(item=>item.week_start===nextWeek),space);
+  return {week,today,currentWeek,nextWeek,space,
+    nextWeekNeedsValidation:!next.publishedAt||next.pending,
+    revision:row?.revision||0,...spaceState(row,space)
   };
 }
 
-export async function saveWorkReservationWeek(db,week,input,now){
-  const draft=JSON.stringify(input.slots);
+export async function saveWorkReservationWeek(db,week,input,now,space=null){
+  const existing=input.revision
+    ?await db.prepare("SELECT * FROM work_reservation_weeks WHERE week_start=? AND revision=?").bind(week,input.revision).first()
+    :null;
+  if(input.revision&&!existing)return null;
+  const draft=mergeSlots(existing,"draft_json",space,input.slots);
+  const published=input.publish?mergeSlots(existing,"published_json",space,input.slots):existing?.published_json??null;
+  const publishedAt=input.publish?now:existing?.published_at??null;
+  const carrierePublishedAt=input.publish&&(!space||space==="carriere")?now:existing?.carriere_published_at??null;
+  const manegePublishedAt=input.publish&&(!space||space==="manege")?now:existing?.manege_published_at??null;
   if(input.revision===0){
-    return db.prepare(`INSERT INTO work_reservation_weeks(week_start,draft_json,published_json,published_at)
-      VALUES(?,?,?,?) ON CONFLICT(week_start) DO NOTHING RETURNING revision`)
-      .bind(week,draft,input.publish?draft:null,input.publish?now:null).first();
+    return db.prepare(`INSERT INTO work_reservation_weeks
+      (week_start,draft_json,published_json,published_at,carriere_published_at,manege_published_at)
+      VALUES(?,?,?,?,?,?) ON CONFLICT(week_start) DO NOTHING RETURNING revision`)
+      .bind(week,draft,published,publishedAt,carrierePublishedAt,manegePublishedAt).first();
   }
   return db.prepare(`UPDATE work_reservation_weeks
-    SET draft_json=?,published_json=CASE WHEN ? THEN ? ELSE published_json END,
-      published_at=CASE WHEN ? THEN ? ELSE published_at END,revision=revision+1
+    SET draft_json=?,published_json=?,published_at=?,carriere_published_at=?,manege_published_at=?,revision=revision+1
     WHERE week_start=? AND revision=? RETURNING revision`)
-    .bind(draft,input.publish?1:0,draft,input.publish?1:0,now,week,input.revision).first();
+    .bind(draft,published,publishedAt,carrierePublishedAt,manegePublishedAt,week,input.revision).first();
 }
 
 export async function loadPublicWorkReservations(db,today){
