@@ -1,6 +1,8 @@
 window.WorkReservationPreview=(()=>{
   const dateFormat=new Intl.DateTimeFormat("fr-FR",{weekday:"short",day:"numeric",month:"short",timeZone:"UTC"});
 
+  const noteText="Susceptible à changement sans préavis";
+
   function lines(days){
     return (days||[]).map(({date,slots})=>({
       date:dateFormat.format(new Date(date+"T12:00:00Z")),
@@ -29,9 +31,9 @@ window.WorkReservationPreview=(()=>{
     }
     const note=document.createElement("p");
     note.className="work-reservation-note";
-    note.textContent="Susceptible à changement sans préavis";
+    note.textContent=noteText;
     target.append(heading,list,note);
   }
 
-  return {lines,render};
+  return {lines,render,noteText};
 })();
