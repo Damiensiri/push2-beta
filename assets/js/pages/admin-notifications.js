@@ -164,7 +164,7 @@
       const name=document.createElement("strong");
       name.textContent=space.label;
       const detail=document.createElement("span");
-      const statusLabel={ouvert:"Ouvert",prevision:"Prévision",ferme:"Fermé","hors-service":"Hors service"}[current.statut_auto||space.manual_status]||"—";
+      const statusLabel={ouvert:"Ouvert",prevision:"Prévision",reserve:"Réservé",ferme:"Fermé","hors-service":"Hors service"}[current.statut_auto||space.manual_status]||"—";
       const hours=schedule?`${schedule.opens_at}–${schedule.closes_at}`:"—";
       detail.textContent=`${statusLabel} / ${hours}${space.info?"  💬":""}`;
       summary.append(name,detail);

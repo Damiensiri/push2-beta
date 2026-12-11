@@ -106,6 +106,21 @@ export async function saveWorkReservationWeek(db,week,input,now,space=null){
     .bind(draft,published,publishedAt,carrierePublishedAt,manegePublishedAt,week,input.revision).first();
 }
 
+export function applyActiveWorkReservation(row,days,today,minutes){
+  if(["ferme","hors-service"].includes(row.statut_auto))return row;
+  const slots=days?.find(day=>day.date===today)?.slots;
+  if(!slots?.length)return row;
+  const time=`${String(Math.floor(minutes/60)).padStart(2,"0")}:${String(minutes%60).padStart(2,"0")}`;
+  const active=slots.findIndex(slot=>slot.start<=time&&slot.finish>time);
+  if(active===-1)return row;
+  let reservedUntil=slots[active].finish;
+  for(let i=active+1;i<slots.length&&slots[i].start===reservedUntil;i++){
+    reservedUntil=slots[i].finish;
+  }
+  return {...row,statut_auto:"reserve",reservedUntil,liberte:"non",longe:"non",
+    liberte_horaire:"",longe_horaire:"",transition:null};
+}
+
 export async function loadPublicWorkReservations(db,today){
   const week=reservationWeekStart(today);
   const rows=await db.prepare(`SELECT published_json FROM work_reservation_weeks

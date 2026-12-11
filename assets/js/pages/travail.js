@@ -9,6 +9,7 @@ let backgroundedAt=null
 
 const STATUS_LABELS={
 "ouvert":"Ouvert",
+"reserve":"Réservé",
 "ferme":"Fermé",
 "prevision":"Prévu",
 "hors-service":"Hors service"
@@ -54,7 +55,7 @@ j[d.getDay()]+" "+d.getDate()+" "+m[d.getMonth()]+" "+d.getFullYear()
 
 function makeBadge(val,statut){
 
-if(String(statut||"").toLowerCase().trim()==="prevision") return `<span class="badge neutral">—</span>`
+if(["prevision","reserve"].includes(String(statut||"").toLowerCase().trim())) return `<span class="badge neutral">—</span>`
 
 if(!val) return ""
 
@@ -70,7 +71,7 @@ return ""
 function render(data){
 
 const spaces=["carriere","manege"]
-const hasPeriods=data.some(row=>spaces.includes(row.espace)&&Array.isArray(row.openingPeriods)&&row.openingPeriods.length>0)
+const hasPeriods=data.some(row=>spaces.includes(row.espace)&&row.statut_auto!=="reserve"&&Array.isArray(row.openingPeriods)&&row.openingPeriods.length>0)
 document.getElementById("page").classList.toggle("has-periods",hasPeriods)
 
 spaces.forEach(espace=>{
@@ -93,8 +94,10 @@ document.getElementById(espace+"-statut").innerText=STATUS_LABELS[statut] || ""
 
 const el=document.getElementById(espace+"-horaire")
 const transition=transitionText(row.transition)
-const periods=Array.isArray(row.openingPeriods)?row.openingPeriods:[]
-el.innerText=periods.length?transition:(row.horaire_special || "").trim() || transition
+const reserved=statut==="reserve"
+const periods=!reserved&&Array.isArray(row.openingPeriods)?row.openingPeriods:[]
+el.innerText=reserved?WorkReservationPreview.reservedDetail(row.reservedUntil):
+  periods.length?transition:(row.horaire_special || "").trim() || transition
 el.hidden=!el.innerText
 
 const info=document.getElementById(espace+"-info")

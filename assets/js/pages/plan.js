@@ -17,6 +17,7 @@ const SPACE_ICONS={
 
 const STATUS_LABELS={
 "ouvert":"Ouvert",
+"reserve":"Réservé",
 "prevision":"Prévu",
 "ferme":"Fermé",
 "hors-service":"Hors service"
@@ -198,13 +199,15 @@ return map[t]||t;
 }
 
 const status=(e.statut_auto||"").toLowerCase().trim();
-const statusColors={"ouvert":"#33d17a","prevision":"#ffb23f","ferme":"#ff4d4d","hors-service":"#d6dde8"};
+const statusColors={"ouvert":"#33d17a","reserve":"#88cfff","prevision":"#ffb23f","ferme":"#ff4d4d","hors-service":"#d6dde8"};
 statut.innerText=STATUS_LABELS[status]||"---";
 statut.style.color=statusColors[status]||"";
 
-const hasPeriods=renderOpeningPeriods(e.openingPeriods);
+const reserved=status==="reserve";
+const hasPeriods=renderOpeningPeriods(reserved?[]:e.openingPeriods);
 const transition=transitionText(e.transition);
-horaire.textContent=hasPeriods?transition:(e.horaire_special||"").trim()||transition;
+horaire.textContent=reserved?WorkReservationPreview.reservedDetail(e.reservedUntil):
+  hasPeriods?transition:(e.horaire_special||"").trim()||transition;
 horaire.hidden=!horaire.textContent;
 
 info.textContent=(e.info||"").trim();
@@ -221,7 +224,7 @@ liberte.innerHTML="";
 longe.innerHTML="";
 
 const activityLabel=value=>{
-if(status==="prevision") return `<span style="color:rgba(255,255,255,.58);font-weight:800">—</span>`;
+if(status==="prevision"||reserved) return `<span style="color:rgba(255,255,255,.58);font-weight:800">—</span>`;
 return `<span style="color:${value==="oui"?"#33d17a":"#ff4d4d"};font-weight:800">${value.toUpperCase()}</span>`;
 };
 

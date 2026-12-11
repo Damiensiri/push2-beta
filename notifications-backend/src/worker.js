@@ -1,4 +1,4 @@
-import {isWorkReservationSpace,reservationWeekStart,validateWorkReservations,loadWorkReservationWeek,saveWorkReservationWeek,loadPublicWorkReservations} from "./work-reservations.js";
+import {isWorkReservationSpace,reservationWeekStart,validateWorkReservations,loadWorkReservationWeek,saveWorkReservationWeek,loadPublicWorkReservations,applyActiveWorkReservation} from "./work-reservations.js";
 import {handleHorseHealth,processHorseReminders,resolveHealthMail} from './horse-health.js';
 import {validateBookingHorses,bookingHorseInsert,bookingHorseOptions,bookingHorsesJson,paddockLabelSql} from './paddock-horses.js';
 import { handleHorses, planningEvent } from './horses.js';
@@ -2115,7 +2115,8 @@ const DAY_NAMES=["","lundi","mardi","mercredi","jeudi","vendredi","samedi","dima
 
 async function loadPublicStatuses(env,date=new Date(),dateOverride=""){
   const paris=parisClock(date);
-  const effectiveDate=dateOverride||parisDateTime(date).date;
+  const today=parisDateTime(date).date;
+  const effectiveDate=dateOverride||today;
   const effectiveDay=dayNumberFromIsoDate(effectiveDate)||paris.day;
   const tomorrow=addIsoDays(effectiveDate,1);
   const [spacesResult,schedulesResult,activityOptions,alert,workReservations]=await Promise.all([
@@ -2134,7 +2135,7 @@ async function loadPublicStatuses(env,date=new Date(),dateOverride=""){
     const activity=activityOptions[space.slug]||null;
     const row=publicSpace(schedule?{...space,...spaceProgramFields(schedule,space)}:space,schedule,paris.minutes,nextOpening,activity);
     if(workReservations[space.slug]?.length)row.reservationDays=workReservations[space.slug];
-    rows.push(row);
+    rows.push(effectiveDate===today?applyActiveWorkReservation(row,row.reservationDays,today,paris.minutes):row);
   }
   rows.push({
     espace:"accueil",statut_manuel:"",statut_auto:"ferme",liberte:"",longe:"",info:"",

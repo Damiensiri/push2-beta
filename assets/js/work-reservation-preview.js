@@ -3,6 +3,10 @@ window.WorkReservationPreview=(()=>{
 
   const noteText="Susceptible à changement sans préavis";
 
+  function reservedDetail(until){
+    return until?`Jusqu’à ${until.replace(":","h")}`:"";
+  }
+
   function lines(days){
     return (days||[]).map(({date,slots})=>({
       date:dateFormat.format(new Date(date+"T12:00:00Z")),
@@ -35,5 +39,5 @@ window.WorkReservationPreview=(()=>{
     target.append(heading,list,note);
   }
 
-  return {lines,render,noteText};
+  return {lines,render,noteText,reservedDetail};
 })();

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {Miniflare} from "miniflare";
 import worker from "../src/worker.js";
-import {loadPublicWorkReservations} from "../src/work-reservations.js";
+import {applyActiveWorkReservation,loadPublicWorkReservations} from "../src/work-reservations.js";
 
 test("les espaces affichent trois jours réservés et uniquement les semaines validées",async t=>{
   const mf=new Miniflare({modules:true,script:'export default {fetch(){return new Response("ok")}}',d1Databases:{DB:"work-test"},compatibilityDate:"2026-07-14"});
@@ -79,4 +79,26 @@ test("les espaces affichent trois jours réservés et uniquement les semaines va
   assert.equal((await scoped("carriere",[],4,true)).status,200);
   assert.deepEqual((await loadPublicWorkReservations(DB,following)).carriere,[]);
   assert.deepEqual(await days(following),[following]);
+});
+
+test("Réservé s’applique uniquement pendant le créneau et respecte les fermetures",()=>{
+  const date="2026-12-11";
+  const row={statut_auto:"ouvert",liberte:"oui",longe:"oui",liberte_horaire:"18:00–20:00",
+    transition:{type:"closing",time:"20:00",dayOffset:0}};
+  const days=[{date,slots:[{start:"18:15",finish:"19:15"}]}];
+  const at=(hour,minute=0)=>hour*60+minute;
+  assert.equal(applyActiveWorkReservation(row,days,date,at(18,14)),row);
+  assert.deepEqual(applyActiveWorkReservation(row,days,date,at(18,15)),{
+    ...row,statut_auto:"reserve",reservedUntil:"19:15",liberte:"non",longe:"non",
+    liberte_horaire:"",longe_horaire:"",transition:null
+  });
+  assert.equal(applyActiveWorkReservation(row,days,date,at(19,15)),row);
+  assert.equal(applyActiveWorkReservation(row,days,"2026-12-12",at(18,30)),row);
+  for(const statut_auto of ["ferme","hors-service"]){
+    const closed={...row,statut_auto};
+    assert.equal(applyActiveWorkReservation(closed,days,date,at(18,30)),closed);
+  }
+  const adjacent=[{date,slots:[...days[0].slots,{start:"19:15",finish:"19:45"},{start:"19:50",finish:"20:00"}]}];
+  assert.equal(applyActiveWorkReservation(row,adjacent,date,at(18,30)).reservedUntil,"19:45");
+  assert.equal(applyActiveWorkReservation(row,adjacent,date,at(19,47)),row);
 });
