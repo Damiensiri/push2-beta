@@ -3025,26 +3025,27 @@ async function sendRequestedPush(env,alert){
   const publicAlertId=alert.alert_id??alert.id;
   const detailUrl=`https://damiensiri.github.io/push2-beta/detail.html?id=${encodeURIComponent(publicAlertId)}`;
   try{
-    const response=await fetch("https://api.onesignal.com/notifications",{
-      method:"POST",
-      headers:{
-        "authorization":`Key ${env.ONESIGNAL_REST_API_KEY}`,
-        "content-type":"application/json; charset=utf-8"
-      },
-      body:JSON.stringify({
-        app_id:env.ONESIGNAL_APP_ID,
-        included_segments:["All"],
-        headings:{fr:alert.titre,en:alert.titre},
-        contents:{fr:plainTextMessage(alert.message),en:plainTextMessage(alert.message)},
-        url:detailUrl
-      })
+    const recipients=await env.DB.prepare(`
+      SELECT s.subscription_id FROM user_push_subscriptions s
+      JOIN users u ON u.id=s.user_id AND u.status='active'
+      WHERE NOT EXISTS(SELECT 1 FROM admin_push_subscriptions a WHERE a.subscription_id=s.subscription_id)
+        AND NOT EXISTS(SELECT 1 FROM user_push_preferences p
+          WHERE p.user_id=s.user_id AND p.installation_id=s.installation_id AND p.choice='declined')
+      LIMIT 20001
+    `).all();
+    const subscriptionIds=recipients.results.map(row=>row.subscription_id);
+    if(!subscriptionIds.length)return{enabled:true,status:"failed",error:"Aucun appareil client abonné"};
+    if(subscriptionIds.length>20000)return{enabled:true,status:"failed",error:"La liste des appareils clients dépasse la limite OneSignal"};
+
+    const result=await sendOneSignalPush(env,{
+      app_id:env.ONESIGNAL_APP_ID,
+      include_subscription_ids:subscriptionIds,
+      headings:{fr:alert.titre,en:alert.titre},
+      contents:{fr:plainTextMessage(alert.message),en:plainTextMessage(alert.message)},
+      url:detailUrl
     });
-    const data=await response.json().catch(()=>({}));
-    if(!response.ok||data.errors){
-      const detail=Array.isArray(data.errors)?data.errors.join(", "):data.errors||`HTTP ${response.status}`;
-      return{enabled:true,status:"failed",error:String(detail)};
-    }
-    return{enabled:true,status:"sent",id:data.id||null,sentAt:new Date().toISOString()};
+    if(!result.sent)return{enabled:true,status:"failed",error:String(result.error)};
+    return{enabled:true,status:"sent",id:result.id,sentAt:new Date().toISOString()};
   }catch(error){
     return{enabled:true,status:"failed",error:String(error?.message||error)};
   }

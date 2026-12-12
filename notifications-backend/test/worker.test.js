@@ -287,12 +287,15 @@ test("une notification programmée ouvre le détail de l’alerte et non celui d
   };
   try{
     const result=await sendRequestedPush({
-      PUSH_ENABLED:"true",ONESIGNAL_APP_ID:"app",ONESIGNAL_REST_API_KEY:"secret"
+      PUSH_ENABLED:"true",ONESIGNAL_APP_ID:"app",ONESIGNAL_REST_API_KEY:"secret",
+      DB:{prepare:()=>({all:async()=>({results:[{subscription_id:"client-fixture"}]})})}
     },{
       id:12,alert_id:178,titre:"Programmation",message:"Message",active:"oui",
       push_requested:1,push_sent_at:null
     });
     assert.equal(result.status,"sent");
+    assert.deepEqual(payload.include_subscription_ids,["client-fixture"]);
+    assert.equal("included_segments" in payload,false);
     assert.equal(payload.url,"https://damiensiri.github.io/push2-beta/detail.html?id=178");
   }finally{
     globalThis.fetch=originalFetch;
