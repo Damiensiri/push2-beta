@@ -44,7 +44,11 @@
       if(!response.ok)throw new Error("Session invalide");
       const data=await response.json();
       document.documentElement.classList.remove("auth-checking");
-      initializePushIdentity(data.user);
+      const preferencesUrl=new URL(`push-preferences.js?v=${encodeURIComponent(layoutVersion)}`,layoutScriptUrl);
+      const startPush=()=>import(preferencesUrl.href)
+        .then(({initializePushPreferences})=>initializePushPreferences(data.user,authToken)).catch(()=>{});
+      if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",startPush,{once:true});
+      else startPush();
       const activityUrl=new URL(`pwa-activity.js?v=${encodeURIComponent(layoutVersion)}`,layoutScriptUrl);
       import(activityUrl.href).then(({trackPageActivity})=>trackPageActivity(authToken)).catch(()=>{});
     }).catch(()=>{
@@ -55,99 +59,6 @@
     document.documentElement.classList.add("auth-checking");
   }
 
-  function initializePushIdentity(user){
-    if(!user?.id)return;
-    const endpoint="https://ecurie-notifications-beta.damiensiri-pro.workers.dev/api/push/subscription";
-    const installationKey="ecurie_beta_push_installation";
-    const promptSeenKey="ecurie_beta_push_prompt_last_seen";
-    const promptChoiceKey="ecurie_beta_push_prompt_choice_v1";
-    let installationId=localStorage.getItem(installationKey)||"";
-    if(!installationId){installationId=crypto.randomUUID();localStorage.setItem(installationKey,installationId);}
-    const readPromptChoice=()=>{
-      const choice=localStorage.getItem(promptChoiceKey)||"";
-      return choice==="accepted"||choice==="declined"?choice:"";
-    };
-    const rememberPromptChoice=choice=>{
-      if(choice==="accepted"||choice==="declined")localStorage.setItem(promptChoiceKey,choice);
-    };
-    async function saveSubscription(subscriptionId,method="PUT"){
-      if(!subscriptionId)return;
-      const token=localStorage.getItem("ecurie_beta_session")||"";
-      if(!token)return;
-      const response=await fetch(endpoint,{method,headers:{authorization:"Bearer "+token,"content-type":"application/json"},
-        body:JSON.stringify({subscriptionId,installationId}),cache:"no-store"});
-      if(!response.ok)throw new Error("Enregistrement push refusé");
-    }
-    window.OneSignalDeferred=window.OneSignalDeferred||[];
-    window.EcuriePushIdentity={
-      logout(){return new Promise(resolve=>{
-        let finished=false;
-        const finish=()=>{if(!finished){finished=true;resolve();}};
-        setTimeout(finish,2000);
-        window.OneSignalDeferred.push(async OneSignal=>{
-          try{
-            const subscriptionId=OneSignal.User.PushSubscription.id;
-            if(subscriptionId)await saveSubscription(subscriptionId,"DELETE");
-            await OneSignal.logout();
-          }catch(error){}finally{finish();}
-        });
-      });}
-    };
-    window.OneSignalDeferred.push(async OneSignal=>{
-      try{
-        await OneSignal.init({appId:"186e6f3b-def4-4b8e-8700-650456ff93cc",notifyButton:{enable:false},welcomeNotification:{disable:true},
-          serviceWorkerPath:"push2-beta/OneSignalSDKWorker.js",serviceWorkerParam:{scope:"/push2-beta/"},
-          promptOptions:{slidedown:{prompts:[{type:"push",autoPrompt:false,text:{actionMessage:"Souhaitez-vous recevoir les notifications de l’écurie ?",acceptButton:"Autoriser",cancelButton:"Non merci"}}]}}});
-        await OneSignal.login(`beta-user-${user.id}`);
-        const registerCurrent=async()=>{
-          const subscriptionId=OneSignal.User.PushSubscription.id;
-          if(subscriptionId)await saveSubscription(subscriptionId);
-        };
-        await registerCurrent();
-        const nativePermission=()=>OneSignal.Notifications?.permissionNative||globalThis.Notification?.permission||"default";
-        const pushOptedIn=()=>OneSignal.User.PushSubscription.optedIn===true;
-        const reconcilePromptChoice=()=>{
-          const permission=nativePermission();
-          if(permission==="denied")rememberPromptChoice("declined");
-          else if(permission==="granted"||pushOptedIn())rememberPromptChoice("accepted");
-          return readPromptChoice();
-        };
-        const canShowPrompt=()=>nativePermission()==="default"&&!pushOptedIn()
-          &&!readPromptChoice()&&!localStorage.getItem(promptSeenKey);
-        OneSignal.Slidedown?.addEventListener("slidedownShown",()=>{
-          localStorage.setItem(promptSeenKey,String(Date.now()));
-        });
-        OneSignal.Slidedown?.addEventListener("slidedownAllowClick",()=>{
-          rememberPromptChoice("accepted");
-        });
-        OneSignal.Slidedown?.addEventListener("slidedownCancelClick",()=>{
-          rememberPromptChoice("declined");
-        });
-        OneSignal.Notifications?.addEventListener("permissionChange",()=>reconcilePromptChoice());
-        document.addEventListener("visibilitychange",()=>{
-          if(document.visibilityState==="visible")reconcilePromptChoice();
-        });
-        reconcilePromptChoice();
-        if(OneSignal.Notifications?.isPushSupported?.()&&canShowPrompt()){
-          setTimeout(async ()=>{
-            try{
-              if(canShowPrompt())await OneSignal.Slidedown.promptPush();
-            }catch(error){console.warn("Bandeau push indisponible",error);}
-          },1200);
-        }
-        OneSignal.User.PushSubscription.addEventListener("change",event=>{
-          const subscriptionId=event?.current?.id||OneSignal.User.PushSubscription.id;
-          if(subscriptionId){
-            saveSubscription(subscriptionId).catch(()=>{});
-          }
-          reconcilePromptChoice();
-        });
-      }catch(error){console.warn("Identification push indisponible",error);}
-    });
-    if(!document.querySelector('script[data-onesignal-beta]')){
-      const script=document.createElement("script");script.src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js";script.defer=true;script.dataset.onesignalBeta="";document.head.appendChild(script);
-    }
-  }
   const config=window.APP_CONFIG || {};
   const themes=Array.isArray(config.themes)?config.themes:["summer"];
   const themeStorageKey="ecurie-active-theme-v1";

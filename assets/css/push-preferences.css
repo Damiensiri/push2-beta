@@ -1,0 +1,27 @@
+.push-invitation {
+  color: #f5f9ff;
+  background: #102b44;
+  border: 1px solid #ffffff3d;
+  border-radius: 22px;
+  padding: 20px;
+  max-width: min(390px, calc(100% - 32px));
+  box-sizing: border-box;
+  box-shadow: 0 16px 42px #0007;
+}
+.push-invitation::backdrop { background: #06121dc2; }
+.push-invitation h2 { margin: 0 0 8px; font-size: 1.15rem; }
+.push-invitation p { margin: 0 0 16px; line-height: 1.45; }
+.push-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.push-actions button {
+  flex: 1 1 105px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid #ffffff40;
+  border-radius: 12px;
+  font: inherit;
+  font-weight: 700;
+}
+.push-actions button[hidden] { display: none; }
+.push-actions button:disabled { opacity: .6; }
+.push-primary { color: #142638; background: #ffba52; }
+.push-secondary { color: #f5f9ff; background: #ffffff19; }

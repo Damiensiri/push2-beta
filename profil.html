@@ -12,7 +12,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700&display=swap" rel="stylesheet">
 
 <script src="assets/js/app-config.js?v=20261117-cours-airy1"></script>
-<script src="assets/js/app-layout.js?v=20261210-activite-beta1"></script>
+<script src="assets/js/app-layout.js?v=20261212-choix-notifications-beta1"></script>
 
 <link rel="stylesheet" href="assets/css/app.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/themes/summer.css?v=20261117-cours-airy1">
@@ -21,6 +21,7 @@
 <link rel="stylesheet" href="assets/css/themes/winter.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/themes/spring.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/pages/profil.css?v=20261117-cours-airy1">
+<link rel="stylesheet" href="assets/css/push-preferences.css?v=20261212-choix-notifications-beta1">
 </head>
 
 <body class="app-page">
@@ -73,6 +74,15 @@
 <summary>Statistiques d’utilisation</summary>
 <p>Les pages ouvertes et le temps actif sont associés à votre compte pour suivre l’utilisation de l’application. L’équipe autorisée peut consulter ces données dans Backstage pendant 30 jours.</p>
 </details>
+</section>
+
+<section class="profile-card" id="pushSettings" aria-labelledby="pushSettingsTitle" hidden>
+  <div class="profile-section-title" id="pushSettingsTitle">Notifications</div>
+  <p class="profile-card-message" id="pushSettingsMessage" role="status"></p>
+  <div class="push-actions">
+    <button id="deactivatePushBtn" class="push-secondary" type="button">Désactiver</button>
+    <button id="activatePushBtn" class="push-primary" type="button">Activer</button>
+  </div>
 </section>
 
 <section class="profile-card profile-paddock-card" aria-labelledby="profileCardTitle">

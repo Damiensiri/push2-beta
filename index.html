@@ -9,7 +9,7 @@
 <title>Ecurie Damien Siri</title>
 
 <script>
-const APP_VERSION="20261211-statut-reserve-beta1";
+const APP_VERSION="20261212-choix-notifications-beta1";
 const APP_BASE_URL=new URL("./",window.location.href);
 </script>
 <link rel="manifest" id="app-manifest">
@@ -39,10 +39,10 @@ setTimeout(()=>registration?.update?.(),3000);
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;700&display=swap" rel="stylesheet">
 
 <script src="assets/js/app-config.js?v=20261117-cours-airy1"></script>
-<script src="assets/js/app-layout.js?v=20261210-activite-beta1"></script>
+<script src="assets/js/app-layout.js?v=20261212-choix-notifications-beta1"></script>
 <script src="assets/js/profile-store.js?v=20261117-cours-airy1" defer></script>
 <script src="assets/js/pages/index-profile.js?v=20261117-cours-airy1" defer></script>
-<script src="assets/js/pages/index-install-prompt.js?v=20261117-cours-airy1" defer></script>
+<script src="assets/js/pages/index-install-prompt.js?v=20261212-choix-notifications-beta1" defer></script>
 
 <link rel="stylesheet" href="assets/css/app.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/themes/summer.css?v=20261117-cours-airy1">
@@ -51,6 +51,7 @@ setTimeout(()=>registration?.update?.(),3000);
 <link rel="stylesheet" href="assets/css/themes/winter.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/themes/spring.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/pages/index.css?v=20261117-cours-airy1">
+<link rel="stylesheet" href="assets/css/push-preferences.css?v=20261212-choix-notifications-beta1">
 </head>
 
 <!-- REMPLACE UNIQUEMENT ÇA -->
@@ -136,6 +137,15 @@ setTimeout(()=>registration?.update?.(),3000);
 </div>
 </div>
 </div>
+
+<dialog id="pushInvitation" class="push-invitation" aria-labelledby="pushInviteTitle">
+  <h2 id="pushInviteTitle">Notifications de l’écurie</h2>
+  <p>Recevez les alertes et les rappels sur cet appareil. Vous pourrez modifier votre choix dans Mon compte.</p>
+  <div class="push-actions">
+    <button id="pushInviteDecline" type="button" class="push-secondary">Non merci</button>
+    <button id="pushInviteAccept" type="button" class="push-primary">Activer</button>
+  </div>
+</dialog>
 
 <aside id="pwaInstallSheet" class="pwa-install-sheet" aria-labelledby="pwaInstallTitle" hidden>
 <button class="pwa-install-sheet__close" type="button" data-install-dismiss aria-label="Fermer">×</button>

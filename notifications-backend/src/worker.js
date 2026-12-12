@@ -311,6 +311,30 @@ export default{
         }
       }
 
+      if(url.pathname==="/api/push/preference"&&["GET","PUT"].includes(request.method)){
+        const viewer=await authenticatedUser(request,env);
+        if(!viewer)return json({error:"Non autorisé"},401,cors);
+        const installationId=url.searchParams.get("installationId")||"";
+        if(!isValidPushInstallationId(installationId))return json({error:"Installation push invalide"},400,cors);
+        if(request.method==="PUT"){
+          const input=await readJson(request).catch(()=>null);
+          const choice=input?.choice;
+          if(choice!=="accepted"&&choice!=="declined")return json({error:"Choix de notifications invalide"},400,cors);
+          const statements=[env.DB.prepare(`INSERT INTO user_push_preferences(user_id,installation_id,choice,updated_at)
+            VALUES(?,?,?,?) ON CONFLICT(user_id,installation_id) DO UPDATE SET choice=excluded.choice,updated_at=excluded.updated_at`)
+            .bind(viewer.id,installationId,choice,new Date().toISOString())];
+          if(choice==="declined"){
+            statements.push(env.DB.prepare("DELETE FROM user_push_subscriptions WHERE user_id=? AND installation_id=?")
+              .bind(viewer.id,installationId));
+          }
+          await env.DB.batch(statements);
+          return json({choice},200,cors);
+        }
+        const preference=await env.DB.prepare("SELECT choice FROM user_push_preferences WHERE user_id=? AND installation_id=?")
+          .bind(viewer.id,installationId).first();
+        return json({choice:preference?.choice||null},200,cors);
+      }
+
       if(url.pathname==="/api/push/subscription"){
         const viewer=await authenticatedUser(request,env);
         if(!viewer)return json({error:"Non autorisé"},401,cors);
@@ -321,16 +345,20 @@ export default{
           if(request.method==="PUT"&&!isValidPushInstallationId(installationId))return json({error:"Installation push invalide"},400,cors);
           if(request.method==="PUT"){
             const now=new Date().toISOString();
-            await env.DB.batch([
-              env.DB.prepare("DELETE FROM user_push_subscriptions WHERE user_id=? AND installation_id IS NULL").bind(viewer.id),
+            const updates=await env.DB.batch([
+              env.DB.prepare(`DELETE FROM user_push_subscriptions WHERE user_id=? AND installation_id IS NULL
+                AND NOT EXISTS(SELECT 1 FROM user_push_preferences WHERE user_id=? AND installation_id=? AND choice='declined')`)
+                .bind(viewer.id,viewer.id,installationId),
               env.DB.prepare("DELETE FROM user_push_subscriptions WHERE user_id=? AND installation_id=? AND subscription_id<>?")
                 .bind(viewer.id,installationId,subscriptionId),
               env.DB.prepare(`INSERT INTO user_push_subscriptions(subscription_id,user_id,installation_id,created_at,updated_at)
-                VALUES(?,?,?,?,?) ON CONFLICT(subscription_id) DO UPDATE SET user_id=excluded.user_id,
+                SELECT ?,?,?,?,? WHERE NOT EXISTS(
+                  SELECT 1 FROM user_push_preferences WHERE user_id=? AND installation_id=? AND choice='declined'
+                ) ON CONFLICT(subscription_id) DO UPDATE SET user_id=excluded.user_id,
                 installation_id=excluded.installation_id,updated_at=excluded.updated_at`)
-                .bind(subscriptionId,viewer.id,installationId,now,now)
+                .bind(subscriptionId,viewer.id,installationId,now,now,viewer.id,installationId)
             ]);
-            return json({registered:true},200,cors);
+            return json({registered:Boolean(updates.at(-1)?.meta.changes)},200,cors);
           }
           await env.DB.prepare("DELETE FROM user_push_subscriptions WHERE subscription_id=? AND user_id=?")
             .bind(subscriptionId,viewer.id).run();

@@ -64,7 +64,7 @@
 
   function anotherPromptIsVisible(){
     return visibleElement(
-      ".onesignal-slidedown-container,.onesignal-popover-container,.onesignal-customlink-container,iframe[src*='onesignal']"
+      "#pushInvitation[open],.onesignal-slidedown-container,.onesignal-popover-container,.onesignal-customlink-container,iframe[src*='onesignal']"
     );
   }
 
