@@ -302,6 +302,40 @@ test("une notification programmée ouvre le détail de l’alerte et non celui d
   }
 });
 
+test("un push accepté malgré un abonnement invalide est un succès et les refus restent lisibles",async()=>{
+  const originalFetch=globalThis.fetch;
+  const env={
+    PUSH_ENABLED:"true",ONESIGNAL_APP_ID:"app",ONESIGNAL_REST_API_KEY:"secret",
+    DB:{prepare:()=>({all:async()=>({results:[{subscription_id:"active"},{subscription_id:"expired"}]})})}
+  };
+  const alert={id:1,titre:"Alerte",message:"Message",active:"oui",push_requested:1};
+  const invalidSubscriptions={invalid_player_ids:["expired"]};
+  try{
+    globalThis.fetch=async()=>Response.json({id:"accepted",recipients:1,errors:invalidSubscriptions});
+    const accepted=await sendRequestedPush(env,alert);
+    assert.equal(accepted.status,"sent");
+    assert.equal(accepted.id,"accepted");
+    assert.equal(accepted.skippedSubscriptions,1);
+    assert.ok(accepted.sentAt);
+
+    globalThis.fetch=async()=>Response.json({id:"",errors:invalidSubscriptions});
+    const withoutRecipients=await sendRequestedPush(env,alert);
+    assert.equal(withoutRecipients.status,"failed");
+    assert.equal(withoutRecipients.error,"Aucun destinataire OneSignal actif");
+
+    globalThis.fetch=async()=>Response.json({id:"accepted",recipients:"0"});
+    assert.equal((await sendRequestedPush(env,alert)).status,"failed");
+
+    globalThis.fetch=async()=>Response.json({errors:{unexpected:true}});
+    assert.equal((await sendRequestedPush(env,alert)).error,"OneSignal n’a pas confirmé l’envoi");
+
+    globalThis.fetch=async()=>Response.json({id:"unexpected",errors:{unexpected:true}},{status:403});
+    assert.equal((await sendRequestedPush(env,alert)).error,"Erreur OneSignal (HTTP 403)");
+  }finally{
+    globalThis.fetch=originalFetch;
+  }
+});
+
 test("le mode ouvert suit les horaires propres à l’espace",()=>{
   const schedule={opens_at:"10:00",closes_at:"20:00"};
   assert.equal(calculateStatus("ouvert",schedule,9*60),"prevision");

@@ -3044,8 +3044,8 @@ async function sendRequestedPush(env,alert){
       contents:{fr:plainTextMessage(alert.message),en:plainTextMessage(alert.message)},
       url:detailUrl
     });
-    if(!result.sent)return{enabled:true,status:"failed",error:String(result.error)};
-    return{enabled:true,status:"sent",id:result.id,sentAt:new Date().toISOString()};
+    if(!result.sent)return{enabled:true,status:"failed",error:result.error};
+    return{enabled:true,status:"sent",id:result.id,sentAt:new Date().toISOString(),skippedSubscriptions:result.skippedSubscriptions};
   }catch(error){
     return{enabled:true,status:"failed",error:String(error?.message||error)};
   }
@@ -3169,9 +3169,22 @@ async function sendOneSignalPush(env,payload){
       clearTimeout(timeout);
     }
     const data=await response.json().catch(()=>({}));
-    if(!response.ok||data.errors)return{sent:false,error:data.errors||`HTTP ${response.status}`};
-    if(Number(data.recipients)===0)return{sent:false,error:"Aucun destinataire OneSignal actif"};
-    return{sent:true,id:data.id||null,recipients:Number(data.recipients)||null};
+    const errors=data?.errors;
+    const invalidSubscriptions=new Set([
+      ...(Array.isArray(errors?.invalid_player_ids)?errors.invalid_player_ids:[]),
+      ...(Array.isArray(errors?.invalid_subscription_ids)?errors.invalid_subscription_ids:[])
+    ]);
+    const recipients=data?.recipients==null?null:Number(data.recipients);
+    const id=typeof data?.id==="string"?data.id.trim():"";
+    // OneSignal can create the message while reporting invalid subscriptions.
+    if(response.ok&&id&&recipients!==0){
+      return{sent:true,id,recipients:recipients||null,skippedSubscriptions:invalidSubscriptions.size};
+    }
+    const errorMessages=(Array.isArray(errors)?errors:[errors])
+      .filter(message=>typeof message==="string"&&message.trim()).join(" · ");
+    if(!response.ok)return{sent:false,error:errorMessages||`Erreur OneSignal (HTTP ${response.status})`};
+    if(recipients===0||invalidSubscriptions.size)return{sent:false,error:"Aucun destinataire OneSignal actif"};
+    return{sent:false,error:errorMessages||"OneSignal n’a pas confirmé l’envoi"};
   }catch(error){
     return{sent:false,error:String(error?.message||error)};
   }
