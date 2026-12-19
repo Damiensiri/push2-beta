@@ -13,8 +13,13 @@ let backgroundedAt=null;
 
 /* ===== FORMAT JOUR ===== */
 
-function capitalize(txt){
-  return txt.charAt(0).toUpperCase() + txt.slice(1);
+const dayFormatter=new Intl.DateTimeFormat("fr-FR",{
+  timeZone:"UTC",weekday:"long",day:"numeric",month:"short"
+});
+
+function formatDay(jour,date){
+  const label=date ? dayFormatter.format(new Date(date+"T00:00:00Z")).replace(/\.$/,"") : jour;
+  return label.charAt(0).toUpperCase()+label.slice(1);
 }
 
 /* ===== FORMAT HEURE ===== */
@@ -79,7 +84,7 @@ function renderHoraires(data){
 
     card.innerHTML=`
       <img src="image/time.svg">
-      <div class="day">${capitalize(row.jour)} :</div>
+      <div class="day">${formatDay(row.jour,row.date)}</div>
       <div class="time">${contenu}</div>
     `;
 
@@ -162,10 +167,15 @@ fetchJson(schedulesUrl)
 }
 
 function resolveWeeklyHoraires(payload,weekDates){
-  if(Array.isArray(payload))return payload;
-  return Object.entries(weekDates).map(([date,jour])=>{
+  const days=Object.entries(weekDates);
+  if(Array.isArray(payload)){
+    const datesByDay=new Map(days.map(([date,jour])=>[jour,date]));
+    return payload.map(row=>({...row,date:datesByDay.get(row.jour?.toLowerCase())}));
+  }
+  return days.map(([date,jour])=>{
     const rows=payload?.[date]||[];
-    return rows.find(row=>row.jour===jour)||{jour,ouvert:"",ferme:""};
+    const schedule=rows.find(row=>row.jour===jour);
+    return {...schedule,jour,date};
   });
 }
 

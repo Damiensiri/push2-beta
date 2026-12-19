@@ -87,13 +87,14 @@ body.horaires-page .page{
 }
 
 .card img{
+  flex:none;
   width:30px;
   height:30px;
   filter:drop-shadow(0 8px 14px rgba(12,42,82,.22));
 }
 
 .day{
-  min-width:105px;
+  white-space:nowrap;
   color:var(--text-strong);
   font-size:16px;
   font-weight:700;
@@ -102,6 +103,7 @@ body.horaires-page .page{
 
 .time{
   margin-left:auto;
+  white-space:nowrap;
   padding:7px 10px;
   border:1px solid rgba(255,255,255,.14);
   border-radius:999px;
@@ -132,12 +134,31 @@ body.horaires-page .page{
   }
 
   .day{
-    min-width:88px;
     font-size:15px;
   }
 
   .time{
     font-size:12px;
+  }
+}
+
+@media(max-width:360px){
+  .card{
+    padding-inline:10px;
+    gap:8px;
+  }
+
+  .card img{
+    width:24px;
+    height:24px;
+  }
+
+  .day{
+    font-size:14px;
+  }
+
+  .time{
+    padding-inline:7px;
   }
 }
 
