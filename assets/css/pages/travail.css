@@ -274,9 +274,6 @@
   }
 
   .card-middle{
-    display:grid;
-    grid-template-columns:auto auto auto auto;
-    justify-content:start;
     align-items:center;
     gap:6px 9px;
     width:100%;

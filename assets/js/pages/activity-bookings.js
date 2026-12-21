@@ -3,7 +3,7 @@ const activities = {longe: "Longe", liberte: "Liberté"};
 const spaces = {carriere: "Carrière", manege: "Manège"};
 const formatDate = new Intl.DateTimeFormat("fr-FR", {dateStyle: "long", timeZone: "UTC"});
 const dateOption = new Intl.DateTimeFormat("fr-FR", {weekday: "short", day: "numeric", month: "short", timeZone: "UTC"});
-const reservationsPage = "mesreservations.html?v=20261221-plages-beta1";
+const reservationsPage = "mesreservations.html?v=20261221-acces-activites-beta1";
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -114,12 +114,18 @@ function mountPlanner() {
       const params = new URLSearchParams({activity, space: space.value, date: date.value});
       const data = await api("?" + params);
       if (version !== generation) return;
-      horse.replaceChildren(new Option("Choisir un cheval", ""), ...data.horses.map(row => new Option(row.name, row.id)));
-      if (data.horses.some(row => String(row.id) === selected)) horse.value = selected;
-      else if (data.horses.length === 1) horse.value = String(data.horses[0].id);
+      const bookableHorses = data.horses.filter(row => !row.alreadyBooked);
+      horse.replaceChildren(new Option("Choisir un cheval", ""), ...data.horses.map(row => {
+        const option = new Option(row.alreadyBooked ? row.name + " · déjà réservé" : row.name, row.id);
+        option.disabled = Boolean(row.alreadyBooked);
+        return option;
+      }));
+      if (bookableHorses.some(row => String(row.id) === selected)) horse.value = selected;
+      else if (bookableHorses.length === 1) horse.value = String(bookableHorses[0].id);
       const slots = data.slots.filter(slot => ["available", "full"].includes(slot.state));
       status.textContent = message || (!slots.length ? "Aucun créneau ce jour pour cet espace." :
-        !data.horses.length ? "Aucun cheval actif n’est associé à votre compte." : "");
+        !data.horses.length ? "Aucun cheval actif n’est associé à votre compte." :
+        !bookableHorses.length ? "Vos chevaux ont déjà une réservation pour ce jour." : "");
       for (const slot of slots) {
         const labels = {full: "Complet", available: `${slot.remaining} place${slot.remaining > 1 ? "s" : ""} disponible${slot.remaining > 1 ? "s" : ""}`};
         const mine = slot.requested ? `${slot.requested > 1 ? slot.requested + " de vos réservations" : "Votre réservation"} · ` : "";
@@ -206,18 +212,38 @@ function mountReservations(section) {
 
 const workLinks = [...document.querySelectorAll("[data-booking-activity]")];
 if (workLinks.length) {
-  async function updateWorkLinks() {
-    await Promise.all(workLinks.map(async link => {
-      try {
-        const {spaces} = await api("/calendar?activity=" + link.dataset.bookingActivity);
-        link.hidden = spaces.length === 0;
-      } catch {
-        link.hidden = true;
+  const availableByActivity = new Map();
+  const scope = document.querySelector("[data-booking-space]");
+  let requestVersion = 0;
+
+  function renderWorkLinks() {
+    const space = scope?.dataset.bookingSpace;
+    for (const link of workLinks) {
+      const available = availableByActivity.get(link.dataset.bookingActivity) || [];
+      link.hidden = scope ? !available.includes(space) : !available.length;
+      if (scope && !link.hidden) {
+        const url = new URL(link.href);
+        url.searchParams.set("space", space);
+        link.href = url.href;
       }
-    }));
+    }
   }
+
+  async function updateWorkLinks() {
+    const version = ++requestVersion;
+    await Promise.all([...new Set(workLinks.map(link => link.dataset.bookingActivity))].map(async activity => {
+      let spaces = [];
+      try {
+        ({spaces} = await api("/calendar?activity=" + activity));
+      } catch {}
+      if (version === requestVersion) availableByActivity.set(activity, spaces.map(row => row.space));
+    }));
+    if (version === requestVersion) renderWorkLinks();
+  }
+  if (scope) new MutationObserver(renderWorkLinks).observe(scope, {attributeFilter: ["data-booking-space"]});
   window.addEventListener("pageshow", event => {if (event.persisted) updateWorkLinks();});
   document.addEventListener("visibilitychange", () => {if (!document.hidden) updateWorkLinks();});
+  window.addEventListener("pwa-data-changed", event => {if (event.detail?.type === "statuses") updateWorkLinks();});
   updateWorkLinks();
 }
 if (document.getElementById("activity-planner")) mountPlanner();

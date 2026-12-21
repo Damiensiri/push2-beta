@@ -1,4 +1,4 @@
-const API_URL="https://ecurie-notifications-beta.damiensiri-pro.workers.dev/api/statuses"
+const API_URL="https://ecurie-notifications-beta.damiensiri-pro.workers.dev/api/statuses?activityAccess=1"
 const REFRESH=10000
 const FRESHNESS=60000
 const CACHE_KEY="statuts"
@@ -53,21 +53,6 @@ j[d.getDay()]+" "+d.getDate()+" "+m[d.getMonth()]+" "+d.getFullYear()
 
 }
 
-function makeBadge(val,statut){
-
-if(["prevision","reserve"].includes(String(statut||"").toLowerCase().trim())) return `<span class="badge neutral">—</span>`
-
-if(!val) return ""
-
-val=val.toLowerCase().trim()
-
-if(val==="oui") return `<span class="badge oui">OUI</span>`
-if(val==="non") return `<span class="badge non">NON</span>`
-
-return ""
-
-}
-
 function render(data){
 
 const spaces=["carriere","manege"]
@@ -80,11 +65,8 @@ const row=data.find(e=>e.espace===espace)
 
 if(!row) return
 
-document.getElementById(espace+"-liberte").innerHTML=
-makeBadge(row.liberte,row.statut_auto)
-
-document.getElementById(espace+"-longe").innerHTML=
-makeBadge(row.longe,row.statut_auto)
+WorkReservationPreview.renderActivityStatus(document.getElementById(espace+"-liberte"),row,"liberte")
+WorkReservationPreview.renderActivityStatus(document.getElementById(espace+"-longe"),row,"longe")
 
 const statut=(row.statut_auto || "").toLowerCase().trim()
 const statusWrap=document.getElementById(espace+"-statut").closest(".status-wrap")
@@ -175,7 +157,7 @@ return false
 
 function loadData(){
 
-fetch(API_URL+"?t="+Date.now(),{cache:"no-store"})
+fetch(API_URL+"&t="+Date.now(),{cache:"no-store"})
 .then(r=>{
 if(!r.ok) throw new Error("Réponse réseau invalide")
 return r.json()

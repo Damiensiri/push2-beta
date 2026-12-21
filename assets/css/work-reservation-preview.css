@@ -14,3 +14,10 @@
 .row.work-reservation-preview { color: #f0f7fc; }
 
 .work-reservation-note { margin: 7px 0 0; font-size: .75rem; font-style: italic; text-align: right; opacity: .9; }
+
+.work-activity-options{display:flex;flex-wrap:wrap;gap:6px 12px}
+.work-activity-option{display:inline-flex;align-items:baseline;gap:5px}
+.work-activity-status{font-weight:750;white-space:nowrap}
+.work-activity-libre{color:#65e8a1}
+.work-activity-reservation{color:#a7dbff}
+.work-activity-non{color:#ff9292}

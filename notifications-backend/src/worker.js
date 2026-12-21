@@ -1,4 +1,4 @@
-import {handleActivityBookings} from "./activity-bookings.js";
+import {handleActivityBookings, slotsForDate} from "./activity-bookings.js";
 import {isWorkReservationSpace,reservationWeekStart,validateWorkReservations,loadWorkReservationWeek,saveWorkReservationWeek,loadPublicWorkReservations,applyActiveWorkReservation} from "./work-reservations.js";
 import {handleHorseHealth,processHorseReminders,resolveHealthMail} from './horse-health.js';
 import {validateBookingHorses,bookingHorseInsert,bookingHorseOptions,bookingHorsesJson,paddockLabelSql} from './paddock-horses.js';
@@ -63,7 +63,8 @@ export default{
       }
 
       if(request.method==="GET"&&url.pathname==="/api/statuses"){
-        const statuses=await loadPublicStatuses(env,undefined,validIsoDate(url.searchParams.get("date")));
+        const includeActivityAccess=env.ENVIRONMENT==="beta"&&url.searchParams.get("activityAccess")==="1";
+        const statuses=await loadPublicStatuses(env,undefined,validIsoDate(url.searchParams.get("date")),includeActivityAccess);
         return json(statuses,200,{...cors,"cache-control":"public, max-age=5"});
       }
 
@@ -2148,19 +2149,23 @@ function compatibleAlert(row){
 
 const DAY_NAMES=["","lundi","mardi","mercredi","jeudi","vendredi","samedi","dimanche"];
 
-async function loadPublicStatuses(env,date=new Date(),dateOverride=""){
+async function loadPublicStatuses(env,date=new Date(),dateOverride="",includeActivityAccess=false){
   const paris=parisClock(date);
   const today=parisDateTime(date).date;
   const effectiveDate=dateOverride||today;
   const effectiveDay=dayNumberFromIsoDate(effectiveDate)||paris.day;
   const tomorrow=addIsoDays(effectiveDate,1);
-  const [spacesResult,schedulesResult,activityOptions,alert,workReservations]=await Promise.all([
+  const [spacesResult,schedulesResult,activityOptions,alert,workReservations,bookingSettings]=await Promise.all([
     env.DB.prepare("SELECT * FROM spaces ORDER BY position").all(),
     loadEffectiveSpaceSchedulesByDateRange(env,[effectiveDate,tomorrow]),
     loadEffectiveActivityOptions(env,effectiveDate),
     env.DB.prepare("SELECT message,urgent FROM home_alert WHERE id=1").first(),
-    loadPublicWorkReservations(env.DB,effectiveDate)
+    loadPublicWorkReservations(env.DB,effectiveDate),
+    includeActivityAccess ? env.DB.prepare("SELECT activity,space,settings_json FROM activity_booking_settings").all() : null
   ]);
+  const settingsByActivity=new Map((bookingSettings?.results||[]).map(row=>[
+    row.space+":"+row.activity,JSON.parse(row.settings_json)
+  ]));
   const scheduleMap=new Map((schedulesResult[effectiveDate]||[]).map(row=>[`${row.space_slug}:${row.day}`,row]));
   const tomorrowMap=new Map((schedulesResult[tomorrow]||[]).map(row=>[`${row.space_slug}:${row.day}`,row]));
   const rows=[];
@@ -2170,7 +2175,19 @@ async function loadPublicStatuses(env,date=new Date(),dateOverride=""){
     const activity=activityOptions[space.slug]||null;
     const row=publicSpace(schedule?{...space,...spaceProgramFields(schedule,space)}:space,schedule,paris.minutes,nextOpening,activity);
     if(workReservations[space.slug]?.length)row.reservationDays=workReservations[space.slug];
-    rows.push(effectiveDate===today?applyActiveWorkReservation(row,row.reservationDays,today,paris.minutes):row);
+    const current=effectiveDate===today?applyActiveWorkReservation(row,row.reservationDays,today,paris.minutes):row;
+    if(includeActivityAccess&&isWorkReservationSpace(space.slug)){
+      const reservedTimes=row.reservationDays?.find(day=>day.date===effectiveDate)?.slots||[];
+      current.activityAccess=Object.fromEntries(["liberte","longe"].map(key=>{
+        const settings=settingsByActivity.get(space.slug+":"+key);
+        const permitted=activitySlotRule(space,schedule,key,activity?.[key],reservedTimes);
+        const hasSlots=settings&&slotsForDate(settings,effectiveDate).some(permitted);
+        const unavailable=["ferme","hors-service","reserve"].includes(current.statut_auto);
+        const mode=unavailable?"non":hasSlots?"reservation":current[key]==="oui"?"libre":"non";
+        return [key,mode];
+      }));
+    }
+    rows.push(current);
   }
   rows.push({
     espace:"accueil",statut_manuel:"",statut_auto:"ferme",liberte:"",longe:"",info:"",
@@ -4280,4 +4297,4 @@ export{
   ,sendUserPush,sendPaddockReservationCancellationPush
 };
 
-export { instrumentD1, createRequestDiagnostics, loadPlanning, buildEffectivePaddockHoursForDate };
+export { instrumentD1, createRequestDiagnostics, loadPlanning, buildEffectivePaddockHoursForDate, loadPublicStatuses };

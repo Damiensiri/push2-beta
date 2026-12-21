@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {Miniflare} from "miniflare";
-import worker, {addIsoDays,parisNow} from "../src/worker.js";
+import worker, {addIsoDays,loadPublicStatuses,parisNow} from "../src/worker.js";
 import {reservationWeekStart} from "../src/work-reservations.js";
 import {validateBookingSettings,slotsForDate} from "../src/activity-bookings.js";
 
@@ -54,7 +54,7 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
     DB.prepare("INSERT INTO horse_owners VALUES (1,1),(2,2)"),
     DB.prepare(`INSERT INTO users(id,email,first_name,last_name,password_hash,password_salt,password_iterations,created_at,updated_at)
       VALUES (1,'a@example.test','A','A','','',1,'',''),(2,'b@example.test','B','B','','',1,'','')`),
-    DB.prepare("INSERT INTO spaces(slug,label,position,longe,updated_at) VALUES('manege','Manège',1,'oui','')")
+    DB.prepare("INSERT INTO spaces(slug,label,position,longe,liberte,updated_at) VALUES('manege','Manège',1,'oui','oui','')")
   ]);
   await Promise.all(["a","b"].map(async (key,i) => {
     const hash = Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(key))).toString("base64");
@@ -77,6 +77,14 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.equal((await call(config,"admin-fixture","PUT",settings)).status,409);
   assert.equal((await call(root+"?space=manege&date="+date,"a","GET",undefined,{...env,ENVIRONMENT:"prod"})).status,404);
   assert.equal((await call(root+"/reservations","b","POST",item)).status,409);
+  const dayAfter = addIsoDays(date,1);
+  assert.equal((await call(root+"?space=manege&date="+dayAfter,"a")).status,400);
+  assert.equal((await call(root+"/reservations","a","POST",{...item,date:dayAfter})).status,400);
+  const statusTime = new Date(date+"T10:00:00Z");
+  const access = async () => (await loadPublicStatuses(env,statusTime,date,true)).find(row=>row.espace==="manege").activityAccess;
+  assert.deepEqual(await access(),{longe:"reservation",liberte:"libre"});
+  const allowedDates = (await (await call(root+"/calendar","a")).json()).spaces[0].dates;
+  assert.deepEqual(allowedDates,[date]);
 
   const attempts = await Promise.all([
     call(root+"/reservations","a","POST",item),
@@ -90,12 +98,27 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   let dayData = await (await call(query,winner)).json();
   assert.equal(dayData.slots[0].state,"full");
   assert.equal(dayData.slots[0].requested,1);
+  assert.equal(dayData.horses[0].alreadyBooked,true);
+  assert.deepEqual(await access(),{longe:"reservation",liberte:"libre"});
+  const secondForSameHorse = await call(root+"/reservations",winner,"POST",{
+    ...item, horseId:winner==="a"?1:2, start:"09:00", finish:"09:30"
+  });
+  assert.equal(secondForSameHorse.status,409);
+  assert.match((await secondForSameHorse.json()).error,/déjà une réservation/);
   assert.equal((await call(root+"/reservations/"+id,loser,"DELETE")).status,404);
   assert.equal((await call(root+"/reservations/"+id,winner,"DELETE")).status,200);
   assert.equal((await (await call(query,winner)).json()).slots[0].state,"available");
+  const perHorse = await Promise.all([
+    call(root+"/reservations","a","POST",{...item,start:"09:00",finish:"09:30"}),
+    call(root+"/reservations","a","POST",{...item,start:"09:30",finish:"10:00"})
+  ]);
+  assert.deepEqual(perHorse.map(response=>response.status).sort(),[201,409]);
+  const {id:secondRound} = await perHorse.find(response=>response.status===201).json();
+  assert.equal((await call(root+"/reservations/"+secondRound,"a","DELETE")).status,200);
 
   await DB.prepare("UPDATE spaces SET longe='non' WHERE slug='manege'").run();
   assert.ok((await (await call(query,winner)).json()).slots.every(row => row.state === "unavailable"));
+  assert.deepEqual(await access(),{longe:"non",liberte:"libre"});
   await DB.prepare("UPDATE spaces SET longe='oui' WHERE slug='manege'").run();
   await DB.prepare("INSERT INTO work_reservation_weeks(week_start,published_json) VALUES(?,?)")
     .bind(reservationWeekStart(date),JSON.stringify([{space:"manege",date,start:"08:20",finish:"08:40"}])).run();
@@ -165,4 +188,15 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.equal(longePreview.slots[0].otherActivity,!longeWon);
   assert.equal(libertyPreview.slots[1].bookings,longeWon ? 0 : 1);
   assert.equal(libertyPreview.slots[1].otherActivity,longeWon);
+  if (!longeWon) {
+    const secondActivity = await call(root+"/reservations","b","POST",{
+      ...item, horseId:2, start:"17:30", finish:"18:00"
+    });
+    assert.equal(secondActivity.status,409);
+    assert.match((await secondActivity.json()).error,/déjà une réservation/);
+  }
+  await DB.prepare(`INSERT INTO activity_bookings(activity,space,date,start,finish,user_id,horse_id,created_at)
+    VALUES('longe','manege',?,'18:30','19:00',1,1,'')`).bind(dayAfter).run();
+  const existing = (await (await call(root+"/reservations","a")).json()).reservations;
+  assert.ok(existing.some(row=>row.date===dayAfter));
 });

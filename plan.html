@@ -19,8 +19,8 @@
 <link rel="stylesheet" href="assets/css/themes/christmas.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/themes/winter.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/themes/spring.css?v=20261117-cours-airy1">
-<link rel="stylesheet" href="assets/css/pages/plan.css?v=20261211-statut-reserve-beta1">
-<link rel="stylesheet" href="assets/css/work-reservation-preview.css?v=20261211-statut-reserve-beta1">
+<link rel="stylesheet" href="assets/css/pages/plan.css?v=20261221-acces-activites-beta1">
+<link rel="stylesheet" href="assets/css/work-reservation-preview.css?v=20261221-acces-activites-beta1">
 </head>
 
 <body class="app-page">
@@ -84,9 +84,9 @@
 
 <div class="row" id="optionsRow">
 <div class="label">Activités possibles</div>
-<div>
-<span class="optionText" id="liberte"></span>
-<span class="optionText" id="longe"></span>
+<div class="work-activity-options">
+  <span class="work-activity-option">Liberté <span id="liberte"></span></span>
+  <span class="work-activity-option">Longe <span id="longe"></span></span>
 </div>
 </div>
 
@@ -99,15 +99,22 @@
 
 <div id="reserveBox" onclick="goReserve()">Réserver</div>
 
+<div id="spaceActivityBookingLinks" data-booking-space="">
+  <a class="plan-activity-link" data-booking-activity="longe" href="longe.html?v=20261221-acces-activites-beta1" hidden>Réserver un espace pour longer</a>
+  <a class="plan-activity-link" data-booking-activity="liberte" href="longe.html?activity=liberte&amp;v=20261221-acces-activites-beta1" hidden>Réserver un espace pour la liberté</a>
 </div>
 
 </div>
 
 </div>
 
-<script src="assets/js/work-reservation-preview.js?v=20261211-statut-reserve-beta1"></script>
-<script src="assets/js/pages/plan.js?v=20261211-statut-reserve-beta1"></script>
+</div>
+
+<script src="assets/js/work-reservation-preview.js?v=20261221-acces-activites-beta1"></script>
+<script src="assets/js/pages/plan.js?v=20261221-acces-activites-beta1"></script>
 <script src="assets/js/status-realtime.js?v=20261117-cours-airy1"></script>
+
+<script type="module" src="assets/js/pages/activity-bookings.js?v=20261221-acces-activites-beta1"></script>
 
 </body>
 </html>

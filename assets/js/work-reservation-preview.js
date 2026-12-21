@@ -39,5 +39,13 @@ window.WorkReservationPreview=(()=>{
     target.append(heading,list,note);
   }
 
-  return {lines,render,noteText,reservedDetail};
+  function renderActivityStatus(target, space, activity){
+    const labels={libre:"Accès libre",reservation:"Sur réservation",non:"Non"};
+    const mode=space.activityAccess?.[activity]||
+      (space[activity]==="oui"&&!["ferme","hors-service","reserve"].includes(space.statut_auto)?"libre":"non");
+    target.textContent=labels[mode];
+    target.className="work-activity-status work-activity-"+mode;
+  }
+
+  return {lines,render,noteText,reservedDetail,renderActivityStatus};
 })();

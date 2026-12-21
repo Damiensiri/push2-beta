@@ -3,7 +3,7 @@ import {bookingHorseOptions} from "./paddock-horses.js";
 const BOOKABLE_ACTIVITIES = {longe: 30, liberte: 15};
 export const ACTIVITY_SPACES = {carriere: "Carrière", manege: "Manège"};
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-export const BOOKING_DAYS = 28;
+const BOOKING_DAYS = 2;
 
 function minute(time) {
   const [hours, minutes] = time.split(":").map(Number);
@@ -133,8 +133,19 @@ export async function activityDay(env, activity, space, date, now, viewerId, all
   return {slots, revision: settings.revision, capacity: settings.capacity};
 }
 
-export function activityHorses(env, userId) {
-  return bookingHorseOptions(env, userId);
+async function activityHorses(env, userId, date) {
+  const [horses, bookings] = await Promise.all([
+    bookingHorseOptions(env, userId),
+    env.DB.prepare(`SELECT DISTINCT b.horse_id FROM activity_bookings b JOIN horse_owners o ON o.horse_id=b.horse_id
+      WHERE o.user_id=? AND b.date=?`).bind(userId, date).all()
+  ]);
+  const alreadyBooked = new Set(bookings.results.map(row => row.horse_id));
+  return horses.map(horse => ({...horse, alreadyBooked: alreadyBooked.has(horse.id)}));
+}
+
+function horseDayBooking(db, userId, horseId, date) {
+  return db.prepare(`SELECT 1 FROM activity_bookings b JOIN horse_owners o ON o.horse_id=b.horse_id
+    WHERE o.user_id=? AND b.horse_id=? AND b.date=? LIMIT 1`).bind(userId, horseId, date).first();
 }
 
 export async function insertActivityBooking(db, {activity, space, date, start, finish, userId, horseId, now, revision, capacity}) {
@@ -145,8 +156,8 @@ export async function insertActivityBooking(db, {activity, space, date, start, f
     WHERE EXISTS(SELECT 1 FROM activity_booking_settings WHERE activity=?1 AND space=?2 AND revision=?9)
       AND EXISTS(SELECT 1 FROM horse_owners o JOIN planning_horses h ON h.id=o.horse_id
         WHERE o.user_id=?6 AND o.horse_id=?7 AND h.status='active')
-      AND NOT EXISTS(SELECT 1 FROM activity_bookings b WHERE b.date=?3 AND b.start<?5 AND b.finish>?4
-        AND (b.horse_id=?7 OR (b.space=?2 AND b.activity<>?1)))
+      AND NOT EXISTS(SELECT 1 FROM activity_bookings b WHERE b.date=?3 AND (
+        b.horse_id=?7 OR (b.space=?2 AND b.activity<>?1 AND b.start<?5 AND b.finish>?4)))
       AND (SELECT COUNT(*) FROM activity_bookings b WHERE b.activity=?1 AND b.space=?2
         AND b.date=?3 AND b.start<?5 AND b.finish>?4) < ?10
     RETURNING id`).bind(activity, space, date, start, finish, userId, horseId, now, revision, capacity).first();
@@ -272,7 +283,7 @@ export async function handleActivityBookings(request, url, env, context) {
     if (!allowed || !validBookingDate(date) || date < now.date || date > lastDate) return fail("Espace ou date invalide.", 400);
     const [day, horses] = await Promise.all([
       activityDay(env, activity, space, date, now, viewer.id, allowsSlot),
-      activityHorses(env, viewer.id)
+      activityHorses(env, viewer.id, date)
     ]);
     return reply({date, today: now.date, lastDate, slots: day.slots, horses});
   }
@@ -284,14 +295,17 @@ export async function handleActivityBookings(request, url, env, context) {
         !TIME.test(start) || !TIME.test(finish) || !Number.isSafeInteger(horseId) || horseId < 1) {
       return fail("Choisissez un créneau et un cheval valides.", 400);
     }
+    const maxPerHorse = "Ce cheval a déjà une réservation de longe ou de liberté pour cette journée.";
+    if (await horseDayBooking(env.DB, viewer.id, horseId, date)) return fail(maxPerHorse, 409);
     const day = await activityDay(env, activity, space, date, now, viewer.id, allowsSlot);
     if (!day.slots.some(slot => slot.start === start && slot.finish === finish && slot.state === "available")) {
       return fail("Ce créneau n’est plus disponible.", 409);
     }
     const booking = await insertActivityBooking(env.DB, {activity, space, date, start, finish, userId: viewer.id,
       horseId, now: now.iso, revision: day.revision, capacity: day.capacity});
-    return booking ? reply({id: booking.id}, 201)
-      : fail("La place a été prise, le planning a changé ou ce cheval ne peut pas être réservé.", 409);
+    if (booking) return reply({id: booking.id}, 201);
+    if (await horseDayBooking(env.DB, viewer.id, horseId, date)) return fail(maxPerHorse, 409);
+    return fail("La place a été prise, le planning a changé ou ce cheval ne peut pas être réservé.", 409);
   }
 
   return fail("Méthode indisponible.", 405);

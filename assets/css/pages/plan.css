@@ -340,8 +340,7 @@
   font-weight:700;
 }
 
-#statut,
-.optionText span{
+#statut{
   text-shadow:0 1px 10px rgba(0,0,0,.20);
 }
 
@@ -362,10 +361,27 @@
   font-weight:500;
 }
 
-.optionText{
-  margin-right:15px;
+#optionsRow .work-activity-options{
+  margin-top:4px;
   font-size:13px;
 }
+
+.plan-activity-link{
+  display:grid;
+  min-height:44px;
+  place-items:center;
+  margin-top:8px;
+  padding:8px 12px;
+  border:1px solid rgba(255,255,255,.25);
+  border-radius:14px;
+  background:rgba(21,62,92,.88);
+  color:#fff;
+  text-align:center;
+  text-decoration:none;
+  font-size:13px;
+  font-weight:700;
+}
+.plan-activity-link[hidden]{display:none}
 
 #info{
   margin-top:8px;
