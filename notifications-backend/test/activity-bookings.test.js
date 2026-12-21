@@ -17,14 +17,22 @@ test("le planning crée seulement des créneaux complets et refuse les chevauche
   assert.ok(validateBookingSettings({...settings,periods:[...settings.periods,{day:1,start:"08:30",finish:"09:30"}]}).error);
 });
 
-test("une plage ponctuelle s’ajoute à la semaine et ne se répète pas", () => {
+test("une date précise remplace les plages habituelles uniquement pour ce jour", () => {
   const settings = {revision:0, duration:30, capacity:1,
-    periods:[{day:1,start:"08:00",finish:"08:30"}],
-    datedPeriods:[{date:"2026-12-21",start:"09:00",finish:"10:00"}]};
+    periods:[{day:4,start:"08:30",finish:"20:00"}],
+    datedPeriods:[{date:"2026-12-24",start:"12:00",finish:"16:00"}]};
   const clean = validateBookingSettings(settings);
-  assert.deepEqual(slotsForDate(clean,"2026-12-21").map(row => row.start),["08:00","09:00","09:30"]);
-  assert.deepEqual(slotsForDate(clean,"2026-12-28").map(row => row.start),["08:00"]);
-  assert.ok(validateBookingSettings({...settings,datedPeriods:[{date:"2026-12-21",start:"08:00",finish:"09:00"}]}).error);
+  assert.equal(clean.error, undefined);
+  const holiday = slotsForDate(clean,"2026-12-24");
+  assert.equal(holiday.length,8);
+  assert.equal(holiday[0].start,"12:00");
+  assert.equal(holiday.at(-1).finish,"16:00");
+  const regular = slotsForDate(clean,"2026-12-31");
+  assert.equal(regular[0].start,"08:30");
+  assert.equal(regular.at(-1).finish,"20:00");
+  assert.ok(validateBookingSettings({...settings,datedPeriods:[
+    ...settings.datedPeriods,{date:"2026-12-24",start:"15:30",finish:"17:00"}
+  ]}).error);
   assert.ok(validateBookingSettings({...settings,datedPeriods:[{date:"2026-02-29",start:"09:00",finish:"10:00"}]}).error);
 });
 
@@ -150,12 +158,16 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const remaining = (await (await call(calendar,winner)).json()).spaces;
   assert.ok(!remaining.some(entry=>entry.space==="carriere"));
   assert.ok(!remaining.some(entry=>entry.dates.includes(date)));
-  const datedOnly = {...settings,revision:3,periods:[],datedPeriods:[{date,start:"17:00",finish:"18:00"}]};
+  const datedOnly = {...settings,revision:3,periods:[{day,start:"16:30",finish:"19:00"}],
+    datedPeriods:[{date,start:"17:00",finish:"18:00"}]};
   const updated = await call(config,"admin-fixture","PUT",datedOnly);
   assert.equal(updated.status,200);
   assert.deepEqual((await updated.json()).settings.datedPeriods,datedOnly.datedPeriods);
   assert.deepEqual((await (await call(calendar,winner)).json()).spaces,[{space:"manege",dates:[date]}]);
   assert.deepEqual((await (await call(query,winner)).json()).slots.map(row=>row.start),["17:00","17:30"]);
+  assert.equal((await call(root+"/reservations","a","POST",{...item,start:"18:00",finish:"18:30"})).status,409);
+  const exceptionalDay = await (await call(config+"&date="+date,"admin-fixture")).json();
+  assert.deepEqual(exceptionalDay.slots.map(row=>row.start),["17:00","17:30"]);
   const {datedPeriods, ...legacyBody} = datedOnly;
   const legacySave = await call(config,"admin-fixture","PUT",{...legacyBody,revision:4});
   assert.equal(legacySave.status,200);

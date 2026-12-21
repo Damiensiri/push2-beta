@@ -56,9 +56,7 @@ export function validateBookingSettings(input) {
   byDate.sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
   for (const [i, period] of byDate.entries()) {
     const previous = byDate[i - 1];
-    const day = weekday(period.date);
-    if ((previous?.date === period.date && overlaps(previous, period)) ||
-        clean.some(row => row.day === day && overlaps(row, period))) {
+    if (previous?.date === period.date && overlaps(previous, period)) {
       return {error: `Deux plages se chevauchent le ${period.date.split("-").reverse().join("/")}.`};
     }
   }
@@ -88,10 +86,9 @@ function overlaps(a, b) {
 
 export function slotsForDate(settings, date) {
   const day = weekday(date);
-  const periods = [
-    ...settings.periods.filter(row => row.day === day),
-    ...(settings.datedPeriods || []).filter(row => row.date === date)
-  ].sort((a, b) => a.start.localeCompare(b.start));
+  const exception = (settings.datedPeriods || []).filter(row => row.date === date);
+  const periods = (exception.length ? exception : settings.periods.filter(row => row.day === day))
+    .sort((a, b) => a.start.localeCompare(b.start));
   const slots = [];
   for (const period of periods) {
     for (let start = minute(period.start); start + settings.duration <= minute(period.finish); start += settings.duration) {
