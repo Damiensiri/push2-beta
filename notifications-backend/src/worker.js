@@ -1,4 +1,4 @@
-import {handleActivityBookings, slotsForDate} from "./activity-bookings.js";
+import {handleActivityBookings, loadPlanningActivityBookings, slotsForDate} from "./activity-bookings.js";
 import {isWorkReservationSpace,reservationWeekStart,validateWorkReservations,loadWorkReservationWeek,saveWorkReservationWeek,loadPublicWorkReservations,applyActiveWorkReservation} from "./work-reservations.js";
 import {handleHorseHealth,processHorseReminders,resolveHealthMail} from './horse-health.js';
 import {validateBookingHorses,bookingHorseInsert,bookingHorseOptions,bookingHorsesJson,paddockLabelSql} from './paddock-horses.js';
@@ -739,7 +739,8 @@ export default{
           if(!week)return json({error:"Semaine invalide"},400,cors);
           const horseIds=validHorseIds(url.searchParams.get("horse_ids"));
           if(horseIds===undefined)return json({error:"Filtre chevaux invalide"},400,cors);
-          return json(await loadPlanning(env,week,true,horseIds),200,cors);
+          const includeActivityBookings=env.ENVIRONMENT==="beta"&&url.searchParams.get("activityBookings")==="1";
+          return json(await loadPlanning(env,week,true,horseIds,includeActivityBookings),200,cors);
         }
 
         if(request.method==="POST"&&url.pathname==="/api/admin/planning/horses"){
@@ -3519,9 +3520,9 @@ function publicPlanningTask(row){
     source:row.source||"backstage",completedAt:row.completed_at||null,completedBy:row.completed_by||null};
 }
 
-async function loadPlanning(env,week,includeRequests=false,horseIds=null){
+async function loadPlanning(env,week,includeRequests=false,horseIds=null,includeActivityBookings=false){
   const taskFilter=horseIds?.length?` AND t.horse_id IN (${horseIds.map(()=>'?').join(',')})`:'';
-  const [horseResult,taskResult,reservationResult,hoursResult,requestResult,employeeResult]=await Promise.all([
+  const [horseResult,taskResult,reservationResult,hoursResult,requestResult,employeeResult,activityBookings]=await Promise.all([
     env.DB.prepare(`SELECT h.id,h.name,wh.position FROM planning_week_horses wh JOIN planning_horses h ON h.id=wh.horse_id
       WHERE wh.week_start=? AND h.status='active' ORDER BY wh.position,h.name`).bind(week).all(),
     env.DB.prepare(`SELECT 'task' AS event_kind,json_object('id',t.id,'week_start',t.week_start,'horse_id',t.horse_id,'day_index',t.day_index,'type',t.type,'description',t.description,'paddock',t.paddock,'starts_at',t.starts_at,'ends_at',t.ends_at,'request_id',t.request_id,'position',t.position,'completed_at',t.completed_at,'completed_by',t.completed_by,'employee_id',t.employee_id,'source',t.source,'pwa_visible',t.pwa_visible,'created_by_user_id',t.created_by_user_id,
@@ -3550,7 +3551,8 @@ async function loadPlanning(env,week,includeRequests=false,horseIds=null){
     env.DB.prepare(`SELECT e.id,e.name,e.color,s.work_date
       FROM staff_employees e JOIN staff_shifts s ON s.employee_id=e.id
       WHERE e.active=1 AND s.status='work' AND s.work_date>=? AND s.work_date<=date(?, '+6 days')
-      ORDER BY e.position,e.name,s.work_date`).bind(week,week).all()
+      ORDER BY e.position,e.name,s.work_date`).bind(week,week).all(),
+    includeActivityBookings ? loadPlanningActivityBookings(env.DB,week,horseIds,parisNow()) : []
   ]);
   const paddockHours={};for(const row of hoursResult.results)paddockHours[row.paddock]=JSON.parse(row.schedule_json);
   const availableHorses=horseResult.results.map(row=>({id:Number(row.id),name:row.name,position:Number(row.position)}));
@@ -3558,7 +3560,7 @@ async function loadPlanning(env,week,includeRequests=false,horseIds=null){
   return{...(includeRequests?{requests:requestResult.results.map(publicPaddockRequest)}:{}),weekStart:week,
     availableHorses,horses:selected?availableHorses.filter(horse=>selected.has(horse.id)):availableHorses,
     tasks:taskResult.results.filter(row=>row.event_kind==='task').map(row=>publicPlanningTask(JSON.parse(row.payload))).sort((a,b)=>a.dayIndex-b.dayIndex||a.position-b.position||a.id-b.id),
-    events:taskResult.results.map(row=>{const data=JSON.parse(row.payload);return row.event_kind==='paddock_booking'?data:{...planningEvent(data,null),canEdit:includeRequests};}),paddockReservations:reservationResult.results.map(row=>({id:String(row.id),
+    events:[...taskResult.results.map(row=>{const data=JSON.parse(row.payload);return row.event_kind==='paddock_booking'?data:{...planningEvent(data,null),canEdit:includeRequests};}),...activityBookings],paddockReservations:reservationResult.results.map(row=>({id:String(row.id),
       name:row.name,paddock:row.paddock,date:row.date,time:row.time,duration:Number(row.duration)})),paddockHours,
     paddockRequests:requestResult.results.map(row=>({id:String(row.id),date:row.date,name:row.name})),
     employees:[...employeeResult.results.reduce((map,row)=>{

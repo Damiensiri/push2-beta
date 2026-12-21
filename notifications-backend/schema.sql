@@ -409,7 +409,7 @@ CREATE TABLE IF NOT EXISTS activity_bookings (
   date TEXT NOT NULL,
   start TEXT NOT NULL,
   finish TEXT NOT NULL CHECK(start < finish),
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
   horse_id INTEGER NOT NULL REFERENCES planning_horses(id) ON DELETE RESTRICT,
   created_at TEXT NOT NULL,
   UNIQUE(activity, space, date, start, horse_id)

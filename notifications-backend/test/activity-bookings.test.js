@@ -4,7 +4,7 @@ import {readFile} from "node:fs/promises";
 import {Miniflare} from "miniflare";
 import worker, {addIsoDays,loadPublicStatuses,parisNow} from "../src/worker.js";
 import {reservationWeekStart} from "../src/work-reservations.js";
-import {validateBookingSettings,slotsForDate} from "../src/activity-bookings.js";
+import {loadPlanningActivityBookings,validateBookingSettings,slotsForDate} from "../src/activity-bookings.js";
 
 test("le planning crée seulement des créneaux complets et refuse les chevauchements", () => {
   const settings = {revision:0, duration:30, capacity:1, periods:[
@@ -45,12 +45,14 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   t.after(() => mf.dispose());
   const DB = await mf.getD1Database("DB");
   const schema = await readFile(new URL("../schema.sql",import.meta.url),"utf8");
-  const statements = schema.replace(/--[^\n]*/g,"").match(/\s*CREATE TRIGGER[\s\S]*?END;|[^;]+;/g) || [];
+  const legacySchema = schema.replace(/(CREATE TABLE IF NOT EXISTS activity_bookings \([\s\S]*?user_id INTEGER) REFERENCES users/, "$1 NOT NULL REFERENCES users");
+  const statements = legacySchema.replace(/--[^\n]*/g,"").match(/\s*CREATE TRIGGER[\s\S]*?END;|[^;]+;/g) || [];
   await DB.batch(statements.map(sql => DB.prepare(sql.trim())));
   await DB.batch([
     DB.prepare("CREATE TABLE planning_horses(id INTEGER PRIMARY KEY,name TEXT,status TEXT)"),
     DB.prepare("CREATE TABLE horse_owners(horse_id INTEGER,user_id INTEGER)"),
-    DB.prepare("INSERT INTO planning_horses VALUES (1,'Alezan','active'),(2,'Pie','active')"),
+    DB.prepare("CREATE TABLE planning_week_horses(week_start TEXT,horse_id INTEGER)"),
+    DB.prepare("INSERT INTO planning_horses VALUES (1,'Alezan','active'),(2,'Pie','active'),(3,'Tornado','active')"),
     DB.prepare("INSERT INTO horse_owners VALUES (1,1),(2,2)"),
     DB.prepare(`INSERT INTO users(id,email,first_name,last_name,password_hash,password_salt,password_iterations,created_at,updated_at)
       VALUES (1,'a@example.test','A','A','','',1,'',''),(2,'b@example.test','B','B','','',1,'','')`),
@@ -60,6 +62,11 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
     const hash = Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(key))).toString("base64");
     await DB.prepare("INSERT INTO user_sessions(user_id,token_hash,created_at,expires_at) VALUES(?,?,'','2099-01-01')").bind(i+1,hash).run();
   }));
+  await DB.prepare(`INSERT INTO activity_bookings(id,activity,space,date,start,finish,user_id,horse_id,created_at)
+    VALUES(42,'longe','manege','2000-01-01','08:00','08:30',1,1,'')`).run();
+  const migration = await readFile(new URL("../migrations/0037_staff_activity_bookings.sql",import.meta.url),"utf8");
+  await DB.batch(migration.split(";").map(sql=>sql.trim()).filter(Boolean).map(sql=>DB.prepare(sql)));
+  assert.equal((await DB.prepare("SELECT user_id FROM activity_bookings WHERE id=42").first()).user_id,1);
   const date = addIsoDays(parisNow().date,1);
   const day = new Date(date+"T12:00:00Z").getUTCDay() || 7;
   await DB.prepare("INSERT INTO space_schedules(space_slug,day,opens_at,closes_at) VALUES ('manege',?,'08:00','20:00')").bind(day).run();
@@ -199,4 +206,37 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
     VALUES('longe','manege',?,'18:30','19:00',1,1,'')`).bind(dayAfter).run();
   const existing = (await (await call(root+"/reservations","a")).json()).reservations;
   assert.ok(existing.some(row=>row.date===dayAfter));
+
+  const staff = "/api/admin/activity-bookings/reservations";
+  const staffSlot = {space:"manege",date,start:"17:30",finish:"18:00"};
+  const noOwner = {...staffSlot,horseId:3};
+  assert.equal((await call(staff,"a","POST",noOwner)).status,401);
+  assert.equal((await call(staff,"admin-fixture","POST",{...noOwner,date:dayAfter})).status,400);
+  const available = await (await call(staff+`?space=manege&date=${date}&horseId=3`,"admin-fixture")).json();
+  assert.ok(available.slots.some(row=>row.start==="17:30"));
+  const staffCreated = await call(staff,"admin-fixture","POST",noOwner);
+  assert.equal(staffCreated.status,201);
+  const {id:staffId} = await staffCreated.json();
+  assert.equal((await DB.prepare("SELECT user_id FROM activity_bookings WHERE id=?").bind(staffId).first()).user_id,null);
+  assert.equal((await call(staff,"admin-fixture","POST",noOwner)).status,409);
+  const week = reservationWeekStart(date);
+  await DB.prepare("INSERT INTO planning_week_horses VALUES (?,?)").bind(week,3).run();
+  const events = await loadPlanningActivityBookings(DB,week,[3],parisNow());
+  assert.equal(events.length,1);
+  assert.equal(events[0].sourceId,staffId);
+  assert.equal(events[0].canCancel,true);
+  assert.equal((await call(staff+"/"+staffId,"admin-fixture","DELETE")).status,200);
+
+  const horseId = longeWon ? 2 : 1;
+  const owner = longeWon ? "b" : "a";
+  const stranger = longeWon ? "a" : "b";
+  const staffForOwner = await call(staff,"admin-fixture","POST",{...staffSlot,horseId});
+  assert.equal(staffForOwner.status,201);
+  const {id:ownerBooking} = await staffForOwner.json();
+  const owned = (await (await call(root+"/reservations",owner)).json()).reservations.find(row=>row.id===ownerBooking);
+  assert.equal(owned.backstage,true);
+  assert.equal(owned.canCancel,false);
+  assert.equal((await call(root+"/reservations/"+ownerBooking,owner,"DELETE")).status,404);
+  assert.ok(!(await (await call(root+"/reservations",stranger)).json()).reservations.some(row=>row.id===ownerBooking));
+  assert.equal((await call(staff+"/"+ownerBooking,"admin-fixture","DELETE")).status,200);
 });

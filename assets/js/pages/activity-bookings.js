@@ -3,7 +3,7 @@ const activities = {longe: "Longe", liberte: "Liberté"};
 const spaces = {carriere: "Carrière", manege: "Manège"};
 const formatDate = new Intl.DateTimeFormat("fr-FR", {dateStyle: "long", timeZone: "UTC"});
 const dateOption = new Intl.DateTimeFormat("fr-FR", {weekday: "short", day: "numeric", month: "short", timeZone: "UTC"});
-const reservationsPage = "mesreservations.html?v=20261221-acces-activites-beta1";
+const reservationsPage = "mesreservations.html?v=20261221-reservation-cheval-beta1";
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -172,6 +172,7 @@ function mountReservations(section) {
       for (const booking of reservations) {
         const date = formatDate.format(new Date(booking.date + "T12:00:00Z"));
         const row = slotRow(`${spaces[booking.space]} · ${booking.horse}`, `${activities[booking.activity] || "Longe"} · ${date} · ${booking.start}–${booking.finish}`);
+        if (booking.backstage) row.firstElementChild.append(element("small", "Réservé par l’écurie"));
         if (booking.canCancel) {
           const button = element("button", "Annuler");
           button.type = "button";
