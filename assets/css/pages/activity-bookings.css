@@ -5,7 +5,7 @@
   padding:12px 18px;
 }
 
-.activity-panel, .activity-slot, .activity-content [role="status"], .activity-link{
+.activity-panel, .activity-slot, .activity-content [role="status"], .activity-link, .activity-intro{
   min-inline-size:0;
   margin:0;
   padding:12px;
@@ -77,3 +77,6 @@
   .activity-panel{gap:7px;padding:10px}
 }
 .activity-panel select:disabled{opacity:1}
+
+.activity-intro{font-size:14px;line-height:1.5}
+.activity-intro a{color:inherit;font-weight:700}
