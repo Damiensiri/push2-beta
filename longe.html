@@ -20,7 +20,7 @@
 <link rel="stylesheet" href="assets/css/themes/christmas.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/themes/winter.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/themes/spring.css?v=20261117-cours-airy1">
-<link rel="stylesheet" href="assets/css/pages/activity-bookings.css?v=20261221-acces-activites-beta1">
+<link rel="stylesheet" href="assets/css/pages/activity-bookings.css?v=20261221-tableau-activites-beta1">
 </head>
 <body class="app-page activity-page">
 <div class="ambient-stage" aria-hidden="true"></div>
@@ -45,10 +45,21 @@
       </label>
     </fieldset>
     <p id="activity-status" role="status"></p>
-    <div id="activity-slots" aria-label="Créneaux"></div>
+    <div id="activity-timetable" hidden>
+      <table class="activity-timetable" aria-label="Créneaux du jour">
+        <thead>
+          <tr>
+            <th scope="col">Horaire</th>
+            <th scope="col">Disponibilité</th>
+            <th scope="col" aria-label="Action"></th>
+          </tr>
+        </thead>
+        <tbody id="activity-slots"></tbody>
+      </table>
+    </div>
     <a class="activity-link" href="mesreservations.html?v=20261221-reservation-cheval-beta1#mes-activites">Mes réservations</a>
   </div>
 </main>
-<script type="module" src="assets/js/pages/activity-bookings.js?v=20261221-gestion-activites-beta1"></script>
+<script type="module" src="assets/js/pages/activity-bookings.js?v=20261221-tableau-activites-beta1"></script>
 </body>
 </html>

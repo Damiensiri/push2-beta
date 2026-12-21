@@ -43,6 +43,7 @@ function mountPlanner() {
   const space = document.getElementById("activity-space");
   const horse = document.getElementById("activity-horse");
   const filters = document.getElementById("activity-filters");
+  const timetable = document.getElementById("activity-timetable");
   const list = document.getElementById("activity-slots");
   const status = document.getElementById("activity-status");
   let generation = 0;
@@ -60,6 +61,7 @@ function mountPlanner() {
     if (saving) return;
     const version = ++generation;
     status.textContent = message || "Chargement des créneaux…";
+    timetable.hidden = true;
     list.replaceChildren();
     try {
       const data = await api("/calendar?activity=" + activity);
@@ -105,6 +107,7 @@ function mountPlanner() {
     const version = ++generation;
     const selected = horse.value;
     status.textContent = message || "Chargement des créneaux…";
+    timetable.hidden = true;
     list.replaceChildren();
     if (!date.value) {
       status.textContent = message || "Aucun créneau à réserver pour le moment.";
@@ -127,18 +130,28 @@ function mountPlanner() {
         !data.horses.length ? "Aucun cheval actif n’est associé à votre compte." :
         !bookableHorses.length ? "Vos chevaux ont déjà une réservation pour ce jour." : "");
       for (const slot of slots) {
-        const labels = {full: "Complet", available: `${slot.remaining} place${slot.remaining > 1 ? "s" : ""} disponible${slot.remaining > 1 ? "s" : ""}`};
-        const mine = slot.requested ? `${slot.requested > 1 ? slot.requested + " de vos réservations" : "Votre réservation"} · ` : "";
-        const row = slotRow(`${slot.start}–${slot.finish}`, mine + (slot.blocked ? "Réservé" : labels[slot.state]));
+        const row = list.insertRow();
+        const time = element("th", `${slot.start}–${slot.finish}`);
+        time.scope = "row";
+        const availability = element("td");
+        const label = slot.blocked ? "Réservé" : slot.state === "full" ? "Complet" :
+          `${slot.remaining} place${slot.remaining > 1 ? "s" : ""}`;
+        availability.append(element("span", label));
+        if (slot.requested) {
+          const mine = slot.requested === 1 ? "Votre réservation" : `${slot.requested} de vos réservations`;
+          availability.append(element("small", mine));
+        }
+        const action = element("td", "", "activity-timetable-action");
         if (slot.state === "available") {
           const button = element("button", "Réserver");
           button.type = "button";
           button.setAttribute("aria-label", `Réserver de ${slot.start} à ${slot.finish}`);
           button.onclick = () => book(slot);
-          row.append(button);
+          action.append(button);
         }
-        list.append(row);
+        row.append(time, availability, action);
       }
+      timetable.hidden = !slots.length;
       setButtons();
     } catch (error) {
       if (version === generation) status.textContent = error.message;

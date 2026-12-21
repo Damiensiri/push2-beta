@@ -48,7 +48,7 @@
 }
 .activity-slot div{display:grid;gap:3px;min-width:0}
 .activity-slot small{color:var(--text-main)}
-.activity-slot button, .activity-link{
+.activity-slot button, .activity-timetable button, .activity-link{
   min-height:44px;
   border:1px solid var(--glass-line);
   border-radius:12px;
@@ -56,10 +56,10 @@
   font:inherit;
   font-weight:700;
 }
-.activity-slot button{background:#236e9e;color:#fff}
-.activity-slot button:disabled{opacity:.55}
+.activity-slot button, .activity-timetable button{background:#236e9e;color:#fff}
+.activity-slot button:disabled, .activity-timetable button:disabled{opacity:.55}
 .activity-link{display:grid;place-items:center;color:white;text-decoration:none}
-.activity-content [role="status"]:empty, #activity-booking-status:empty, #activity-slots:empty{display:none}
+.activity-content [role="status"]:empty, #activity-booking-status:empty{display:none}
 #mes-activites{scroll-margin-top:calc(82px + var(--safe-top))}
 #activity-bookings-title{font-size:17px;margin:0 0 8px}
 #mes-activites .activity-slot{
@@ -84,3 +84,26 @@
 .activity-intro[hidden]{display:none}
 
 .activity-booking-rules{font-size:13px;line-height:1.4}
+
+#activity-timetable {
+  min-width:0;
+  overflow:hidden;
+  border:1px solid var(--glass-line);
+  border-radius:20px;
+  background:linear-gradient(160deg,rgba(29,64,92,.88),rgba(22,51,78,.82));
+  color:var(--text-strong);
+}
+#activity-timetable[hidden]{display:none}
+.activity-timetable{width:100%;border-collapse:collapse;text-align:left}
+.activity-timetable th,.activity-timetable td{padding:5px 8px;vertical-align:middle}
+.activity-timetable thead{background:#102a4299;color:var(--text-main)}
+.activity-timetable thead th{padding-block:10px;font-size:12px}
+.activity-timetable tbody tr{border-top:1px solid var(--glass-line);height:54px}
+.activity-timetable tbody th{white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums}
+.activity-timetable td{font-size:13px}
+.activity-timetable td small{display:block;color:var(--text-main);font-size:11px}
+.activity-timetable-action{text-align:right}
+.activity-timetable button{padding-inline:10px;font-size:13px;white-space:nowrap}
+@media(max-width:350px){
+  .activity-timetable th,.activity-timetable td{padding-inline:6px}
+}
