@@ -80,3 +80,5 @@
 
 .activity-intro{font-size:14px;line-height:1.5}
 .activity-intro a{color:inherit;font-weight:700}
+
+.activity-intro[hidden]{display:none}

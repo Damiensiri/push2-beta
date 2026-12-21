@@ -1,6 +1,6 @@
 import {bookingHorseOptions} from "./paddock-horses.js";
 
-export const BOOKABLE_ACTIVITIES = {longe: "Longe"};
+const BOOKABLE_ACTIVITIES = {longe: 30, liberte: 15};
 export const ACTIVITY_SPACES = {carriere: "Carrière", manege: "Manège"};
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 export const BOOKING_DAYS = 28;
@@ -70,7 +70,7 @@ export async function bookingSettings(db, activity, space) {
   const row = await db.prepare("SELECT settings_json,revision FROM activity_booking_settings WHERE activity=? AND space=?")
     .bind(activity, space).first();
   return row ? {datedPeriods: [], ...JSON.parse(row.settings_json), revision: row.revision}
-    : {revision: 0, duration: 30, capacity: 1, periods: [], datedPeriods: [], blockedDates: []};
+    : {revision: 0, duration: BOOKABLE_ACTIVITIES[activity], capacity: 1, periods: [], datedPeriods: [], blockedDates: []};
 }
 
 export async function saveBookingSettings(db, activity, space, {revision, ...settings}) {
@@ -227,11 +227,23 @@ export async function handleActivityBookings(request, url, env, context) {
     }
     if (!candidates.size) return reply({spaces: []});
 
-    const rules = await calendarRules(env, activity, [...candidates.keys()].sort());
+    const [rules, incompatible] = await Promise.all([
+      calendarRules(env, activity, [...candidates.keys()].sort()),
+      env.DB.prepare("SELECT space,date,start,finish FROM activity_bookings WHERE activity<>? AND date BETWEEN ? AND ?")
+        .bind(activity, now.date, lastDate).all()
+    ]);
+    const reservedBySpaceAndDate = new Map();
+    for (const row of incompatible.results) {
+      const key = row.space + ":" + row.date;
+      if (!reservedBySpaceAndDate.has(key)) reservedBySpaceAndDate.set(key, []);
+      reservedBySpaceAndDate.get(key).push(row);
+    }
     const eligible = new Map();
     for (const [date, entries] of candidates) {
       for (const {space, slots} of entries) {
-        if (!slots.some(rules(space, date))) continue;
+        const permitted = rules(space, date);
+        const reserved = reservedBySpaceAndDate.get(space + ":" + date) || [];
+        if (!slots.some(slot => permitted(slot) && !reserved.some(row => overlaps(row, slot)))) continue;
         if (!eligible.has(space)) eligible.set(space, []);
         eligible.get(space).push(date);
       }

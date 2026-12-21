@@ -1,8 +1,9 @@
 const API = "https://ecurie-notifications-beta.damiensiri-pro.workers.dev/api/activity-bookings";
+const activities = {longe: "Longe", liberte: "Liberté"};
 const spaces = {carriere: "Carrière", manege: "Manège"};
 const formatDate = new Intl.DateTimeFormat("fr-FR", {dateStyle: "long", timeZone: "UTC"});
 const dateOption = new Intl.DateTimeFormat("fr-FR", {weekday: "short", day: "numeric", month: "short", timeZone: "UTC"});
-const reservationsPage = "mesreservations.html?v=20261221-longe-beta2";
+const reservationsPage = "mesreservations.html?v=20261221-liberte-beta1";
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -30,6 +31,14 @@ function slotRow(title, info) {
 }
 
 function mountPlanner() {
+  const params = new URLSearchParams(location.search);
+  const activity = params.get("activity") === "liberte" ? "liberte" : "longe";
+  if (activity === "liberte") {
+    document.title = "Réserver un espace pour la liberté";
+    document.getElementById("activity-title").textContent = "Planning de liberté";
+    document.getElementById("activity-longe-intro").hidden = true;
+    document.getElementById("activity-liberte-intro").hidden = false;
+  }
   const date = document.getElementById("activity-date");
   const space = document.getElementById("activity-space");
   const horse = document.getElementById("activity-horse");
@@ -39,7 +48,7 @@ function mountPlanner() {
   let generation = 0;
   let saving = false;
   let choices = [];
-  const requestedSpace = new URLSearchParams(location.search).get("space");
+  const requestedSpace = params.get("space");
 
   function setDates(selected) {
     const dates = choices.find(entry => entry.space === space.value)?.dates || [];
@@ -53,7 +62,7 @@ function mountPlanner() {
     status.textContent = message || "Chargement des créneaux…";
     list.replaceChildren();
     try {
-      const data = await api("/calendar?activity=longe");
+      const data = await api("/calendar?activity=" + activity);
       if (version !== generation) return;
       const selectedSpace = space.value || requestedSpace;
       const selectedDate = date.value;
@@ -81,9 +90,9 @@ function mountPlanner() {
     setButtons();
     try {
       await api("/reservations", {method: "POST", body: JSON.stringify({
-        activity: "longe", space: space.value, date: date.value, start: slot.start, finish: slot.finish, horseId: Number(horse.value)
+        activity, space: space.value, date: date.value, start: slot.start, finish: slot.finish, horseId: Number(horse.value)
       })});
-      location.assign(reservationsPage + "&longe=confirmee#mes-activites");
+      location.assign(reservationsPage + "&confirmation=" + activity + "#mes-activites");
     } catch (error) {
       saving = false;
       filters.disabled = false;
@@ -102,7 +111,7 @@ function mountPlanner() {
       return;
     }
     try {
-      const params = new URLSearchParams({activity: "longe", space: space.value, date: date.value});
+      const params = new URLSearchParams({activity, space: space.value, date: date.value});
       const data = await api("?" + params);
       if (version !== generation) return;
       horse.replaceChildren(new Option("Choisir un cheval", ""), ...data.horses.map(row => new Option(row.name, row.id)));
@@ -156,13 +165,13 @@ function mountReservations(section) {
       list.replaceChildren();
       for (const booking of reservations) {
         const date = formatDate.format(new Date(booking.date + "T12:00:00Z"));
-        const row = slotRow(`${spaces[booking.space]} · ${booking.horse}`, `${date} · ${booking.start}–${booking.finish}`);
+        const row = slotRow(`${spaces[booking.space]} · ${booking.horse}`, `${activities[booking.activity] || "Longe"} · ${date} · ${booking.start}–${booking.finish}`);
         if (booking.canCancel) {
           const button = element("button", "Annuler");
           button.type = "button";
           button.setAttribute("aria-label", `Annuler la réservation de ${booking.horse} le ${date} à ${booking.start}`);
           button.onclick = async () => {
-            if (!confirm("Annuler cette réservation de longe ?")) return;
+            if (!confirm("Annuler cette réservation d’espace ?")) return;
             button.disabled = true;
             try {
               await api("/reservations/" + booking.id, {method: "DELETE"});
@@ -183,29 +192,33 @@ function mountReservations(section) {
   }
 
   const url = new URL(location.href);
-  const confirmed = url.searchParams.get("longe") === "confirmee";
-  if (confirmed) {
+  const confirmed = url.searchParams.get("confirmation") ||
+    (url.searchParams.get("longe") === "confirmee" ? "longe" : "");
+  if (Object.hasOwn(activities, confirmed)) {
+    url.searchParams.delete("confirmation");
     url.searchParams.delete("longe");
     history.replaceState(history.state, "", url);
   }
-  load(confirmed ? "Réservation de longe confirmée." : "").then(() => {
+  load(Object.hasOwn(activities, confirmed) ? `Réservation de ${activities[confirmed].toLowerCase()} confirmée.` : "").then(() => {
     if (location.hash === "#mes-activites" && !section.hidden) section.scrollIntoView({block: "start"});
   });
 }
 
-const workLink = document.getElementById("work-longe-link");
-if (workLink) {
-  async function updateWorkLink() {
-    try {
-      const {spaces} = await api("/calendar?activity=longe");
-      workLink.hidden = spaces.length === 0;
-    } catch {
-      workLink.hidden = true;
-    }
+const workLinks = [...document.querySelectorAll("[data-booking-activity]")];
+if (workLinks.length) {
+  async function updateWorkLinks() {
+    await Promise.all(workLinks.map(async link => {
+      try {
+        const {spaces} = await api("/calendar?activity=" + link.dataset.bookingActivity);
+        link.hidden = spaces.length === 0;
+      } catch {
+        link.hidden = true;
+      }
+    }));
   }
-  window.addEventListener("pageshow", event => {if (event.persisted) updateWorkLink();});
-  document.addEventListener("visibilitychange", () => {if (!document.hidden) updateWorkLink();});
-  updateWorkLink();
+  window.addEventListener("pageshow", event => {if (event.persisted) updateWorkLinks();});
+  document.addEventListener("visibilitychange", () => {if (!document.hidden) updateWorkLinks();});
+  updateWorkLinks();
 }
 if (document.getElementById("activity-planner")) mountPlanner();
 const reservations = document.getElementById("mes-activites");

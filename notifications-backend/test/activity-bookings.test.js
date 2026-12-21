@@ -122,4 +122,31 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const legacySave = await call(config,"admin-fixture","PUT",{...legacyBody,revision:4});
   assert.equal(legacySave.status,200);
   assert.deepEqual((await legacySave.json()).settings.datedPeriods,datedPeriods);
+
+  await DB.prepare("UPDATE spaces SET liberte='oui' WHERE slug='manege'").run();
+  const libertyConfig = config + "&activity=liberte";
+  const libertyDefault = await (await call(libertyConfig,"admin-fixture")).json();
+  assert.equal(libertyDefault.settings.duration,15);
+  assert.equal(libertyDefault.settings.capacity,1);
+  assert.equal((await call(libertyConfig,"admin-fixture","PUT",{
+    ...libertyDefault.settings,datedPeriods:[{date,start:"17:00",finish:"17:30"}]
+  })).status,200);
+
+  const libertyCalendar = calendar+"?activity=liberte";
+  const libertyQuery = query+"&activity=liberte";
+  assert.deepEqual((await (await call(libertyCalendar,"b")).json()).spaces,[{space:"manege",dates:[date]}]);
+  const libertySlots = (await (await call(libertyQuery,"b")).json()).slots;
+  assert.deepEqual(libertySlots.map(({start,finish})=>[start,finish]),[["17:00","17:15"],["17:15","17:30"]]);
+  const competingActivities = await Promise.all([
+    call(root+"/reservations","a","POST",{...item,start:"17:00",finish:"17:30"}),
+    call(root+"/reservations","b","POST",{...item,activity:"liberte",start:"17:15",finish:"17:30",horseId:2})
+  ]);
+  assert.deepEqual(competingActivities.map(row => row.status).sort(),[201,409]);
+  if(competingActivities[0].status===201){
+    assert.deepEqual((await (await call(libertyCalendar,"b")).json()).spaces,[]);
+  }else{
+    assert.deepEqual((await (await call(query,"a")).json()).slots.map(row=>row.state),["unavailable","available"]);
+    const stored = await (await call(root+"/reservations","b")).json();
+    assert.equal(stored.reservations[0].activity,"liberte");
+  }
 });
