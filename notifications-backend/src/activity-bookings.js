@@ -186,7 +186,7 @@ export function cancelActivityBooking(db, id, viewerId, now) {
     AND (date>? OR (date=? AND start>?)) RETURNING id`).bind(id, viewerId, now.date, now.date, now.time).first();
 }
 
-async function handleStaffLonge(request, url, env, context, now, lastDate, cancellation) {
+async function handleStaffLonge(request, url, env, context, now, cancellation) {
   const {json, cors, isAdmin, readJson, allowsSlot} = context;
   const reply = (data, status = 200) => json(data, status, cors);
   const fail = (error, status) => reply({error}, status);
@@ -203,8 +203,8 @@ async function handleStaffLonge(request, url, env, context, now, lastDate, cance
   const body = method === "POST" ? await readJson(request).catch(() => null) || {} : Object.fromEntries(url.searchParams);
   const {space, date, start, finish} = body;
   const horseId = method === "GET" ? Number(body.horseId) : body.horseId;
-  if (!validBookingDate(date) || date < now.date || date > lastDate) {
-    return fail("Les réservations sont ouvertes pour aujourd’hui et demain.", 400);
+  if (!validBookingDate(date) || date < now.date) {
+    return fail("Choisissez la date du jour ou une date à venir.", 400);
   }
   if (!Object.hasOwn(ACTIVITY_SPACES, space) || !Number.isSafeInteger(horseId) || horseId < 1) {
     return fail("Choisissez un espace et un cheval valides.", 400);
@@ -244,7 +244,7 @@ export async function handleActivityBookings(request, url, env, context) {
   const activity = searchParams.get("activity") || "longe";
   const space = searchParams.get("space");
 
-  if (staff || staffCancellation) return handleStaffLonge(request,url,env,context,now,lastDate,staffCancellation);
+  if (staff || staffCancellation) return handleStaffLonge(request,url,env,context,now,staffCancellation);
 
   if (admin) {
     if (!isAdmin(request, env)) return fail("Non autorisé", 401);

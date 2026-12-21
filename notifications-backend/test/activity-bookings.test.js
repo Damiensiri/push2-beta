@@ -211,7 +211,20 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const staffSlot = {space:"manege",date,start:"17:30",finish:"18:00"};
   const noOwner = {...staffSlot,horseId:3};
   assert.equal((await call(staff,"a","POST",noOwner)).status,401);
-  assert.equal((await call(staff,"admin-fixture","POST",{...noOwner,date:dayAfter})).status,400);
+  assert.equal((await call(staff,"admin-fixture","POST",{...noOwner,date:addIsoDays(parisNow().date,-1)})).status,400);
+  const laterDate = addIsoDays(date,14);
+  const {settings: staffSettings} = await (await call(config,"admin-fixture")).json();
+  assert.equal((await call(config,"admin-fixture","PUT",{
+    ...staffSettings,datedPeriods:[...staffSettings.datedPeriods,{date:laterDate,start:"17:30",finish:"18:00"}]
+  })).status,200);
+  const later = await (await call(staff+`?space=manege&date=${laterDate}&horseId=3`,"admin-fixture")).json();
+  assert.deepEqual(later.slots.map(({start,finish})=>[start,finish]),[["17:30","18:00"]]);
+  assert.equal((await call(root+"/reservations","a","POST",{...staffSlot,activity:"longe",horseId:1,date:laterDate})).status,400);
+  const futureBooking = await call(staff,"admin-fixture","POST",{...noOwner,date:laterDate});
+  assert.equal(futureBooking.status,201);
+  const weekLater = reservationWeekStart(laterDate);
+  await DB.prepare("INSERT INTO planning_week_horses VALUES (?,?)").bind(weekLater,3).run();
+  assert.ok((await loadPlanningActivityBookings(DB,weekLater,[3],parisNow())).some(row=>row.date===laterDate));
   const available = await (await call(staff+`?space=manege&date=${date}&horseId=3`,"admin-fixture")).json();
   assert.ok(available.slots.some(row=>row.start==="17:30"));
   const staffCreated = await call(staff,"admin-fixture","POST",noOwner);
