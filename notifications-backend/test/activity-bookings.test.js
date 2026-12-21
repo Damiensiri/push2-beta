@@ -355,4 +355,26 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
     .some(row=>row.id===blockId && row.kind==="block"));
   assert.equal((await call(blocks+"/"+blockId,"admin-fixture","DELETE")).status,200);
   assert.ok((await (await call(libertyQuery,"b")).json()).slots.every(row=>row.state==="available"));
+
+  const partial = {space:"manege",date,scope:"time",start:"17:08",finish:"17:21"};
+  const allDay = {space:"manege",date,scope:"day"};
+  assert.equal((await call(blocks,"admin-fixture","POST",{...partial,finish:"17:08"})).status,400);
+  const partialResponse = await call(blocks,"admin-fixture","POST",partial);
+  assert.equal(partialResponse.status,201);
+  const {id:partialId} = await partialResponse.json();
+  assert.ok((await (await call(libertyQuery,"b")).json()).slots.every(row=>row.state==="full" && row.blocked));
+  assert.deepEqual((await (await call(query,"b")).json()).slots.map(row=>row.state),["full","available"]);
+  assert.equal((await call(blocks,"admin-fixture","POST",allDay)).status,409);
+  assert.equal((await call(blocks+"/"+partialId,"admin-fixture","DELETE")).status,200);
+
+  const fullResponse = await call(blocks,"admin-fixture","POST",allDay);
+  assert.equal(fullResponse.status,201);
+  const {id:fullId} = await fullResponse.json();
+  for (const url of [query,libertyQuery]) {
+    assert.ok((await (await call(url,"b")).json()).slots.every(row=>row.state==="full" && row.blocked));
+  }
+  const visible = await (await call(management+"?space=manege","admin-fixture")).json();
+  assert.ok(visible.entries.some(row=>row.id===fullId && row.kind==="block" && row.start==="00:00" && row.finish==="24:00"));
+  assert.equal((await call(blocks+"/"+fullId,"admin-fixture","DELETE")).status,200);
+  assert.equal((await call(blocks,"admin-fixture","POST",{...allDay,date:addIsoDays(laterDate,2)})).status,201);
 });

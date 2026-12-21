@@ -314,23 +314,32 @@ async function handleActivityBlocks(request, url, env, context, now, blockId) {
   if (blockId || !["GET","POST"].includes(method)) return fail("Méthode indisponible.",405);
 
   const input = method === "POST" ? await readJson(request).catch(() => null) || {} : Object.fromEntries(url.searchParams);
-  const {activity,space,date,start,finish} = input;
-  if (!Object.hasOwn(BOOKABLE_ACTIVITIES,activity) || !Object.hasOwn(ACTIVITY_SPACES,space) ||
-      !validBookingDate(date) || date < now.date) return fail("Choisissez une activité, un espace et une date valides.",400);
-
-  const day = await activityDay(env,activity,space,date,now,null,allowsSlot);
-  const slots = day.slots.filter(slot => slot.state === "available" && slot.remaining === day.capacity);
-  if (method === "GET") return reply({slots});
-  if (!slots.some(slot => slot.start === start && slot.finish === finish)) {
-    return fail("Ce créneau ne peut plus être bloqué.",409);
+  const {activity = "longe",space,date,scope = "time"} = input;
+  if (!Object.hasOwn(ACTIVITY_SPACES,space) || !validBookingDate(date) || date < now.date) {
+    return fail("Choisissez un espace et une date valides.",400);
   }
+
+  if (method === "GET") {
+    if (!Object.hasOwn(BOOKABLE_ACTIVITIES,activity)) return fail("Activité invalide.",400);
+    const day = await activityDay(env,activity,space,date,now,null,allowsSlot);
+    return reply({slots:day.slots.filter(slot => slot.state === "available" && slot.remaining === day.capacity)});
+  }
+
+  const start = scope === "day" ? "00:00" : input.start;
+  const finish = scope === "day" ? "24:00" : input.finish;
+  if (!Object.hasOwn(BOOKABLE_ACTIVITIES,activity) || !["time","day"].includes(scope) ||
+      (scope === "time" && (typeof start !== "string" || typeof finish !== "string" ||
+        !TIME.test(start) || !TIME.test(finish) || start >= finish))) {
+    return fail("Choisissez une journée complète ou une heure de fin après l’heure de début.",400);
+  }
+  if (date === now.date && finish <= now.time) return fail("Cet horaire est déjà terminé.",400);
+  const elapsed = date === now.date ? now.time : "";
   const block = await env.DB.prepare(`INSERT INTO activity_booking_blocks(activity,space,date,start,finish,created_at)
     SELECT ?1,?2,?3,?4,?5,?6
-    WHERE EXISTS(SELECT 1 FROM activity_booking_settings WHERE activity=?1 AND space=?2 AND revision=?7)
-      AND NOT EXISTS(SELECT 1 FROM activity_bookings WHERE space=?2 AND date=?3 AND start<?5 AND finish>?4)
-      AND NOT EXISTS(SELECT 1 FROM activity_booking_blocks WHERE space=?2 AND date=?3 AND start<?5 AND finish>?4)
-    RETURNING id`).bind(activity,space,date,start,finish,now.iso,day.revision).first();
-  return block ? reply({id:block.id},201) : fail("Le créneau a changé ou vient d’être pris.",409);
+    WHERE NOT EXISTS(SELECT 1 FROM activity_bookings WHERE space=?2 AND date=?3 AND start<?5 AND finish>?4 AND finish>?7)
+      AND NOT EXISTS(SELECT 1 FROM activity_booking_blocks WHERE space=?2 AND date=?3 AND start<?5 AND finish>?4 AND finish>?7)
+    RETURNING id`).bind(activity,space,date,start,finish,now.iso,elapsed).first();
+  return block ? reply({id:block.id},201) : fail("Une réservation ou un blocage est déjà présent sur cet horaire.",409);
 }
 
 export async function handleActivityBookings(request, url, env, context) {
