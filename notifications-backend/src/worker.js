@@ -1,4 +1,4 @@
-import {handleActivityBookings, hasActivityDateException, loadPlanningActivityBookings, slotsForDate} from "./activity-bookings.js";
+import {handleActivityBookings, hasActivityDateException, loadPlanningActivityBookings, resolveActivityCancellationMail, slotsForDate} from "./activity-bookings.js";
 import {isWorkReservationSpace,reservationWeekStart,validateWorkReservations,loadWorkReservationWeek,saveWorkReservationWeek,loadPublicWorkReservations,applyActiveWorkReservation} from "./work-reservations.js";
 import {handleHorseHealth,processHorseReminders,resolveHealthMail} from './horse-health.js';
 import {validateBookingHorses,bookingHorseInsert,bookingHorseOptions,bookingHorsesJson,paddockLabelSql} from './paddock-horses.js';
@@ -34,8 +34,19 @@ export default{
     if(diagnostics.enabled)env={...env,DB:instrumentD1(env.DB,diagnostics)};
     try{
       if(env.ENVIRONMENT==="beta"){
+        if(request.method==="POST"&&url.pathname==="/api/activity-mail/resolve"){
+          const input=await readJson(request).catch(()=>null);
+          const data=await resolveActivityCancellationMail(env,input?.id,input?.token);
+          return json(data||{error:"Annulation indisponible"},data?200:404,cors);
+        }
         const activityResponse=await handleActivityBookings(request,url,env,{
-          json,cors,readJson,isAdmin,authenticatedUser,parisNow,addIsoDays,allowsSlot:loadActivitySlotRules,calendarRules:loadActivityCalendarRules
+          json,cors,readJson,isAdmin,authenticatedUser,parisNow,addIsoDays,allowsSlot:loadActivitySlotRules,calendarRules:loadActivityCalendarRules,
+          notifyBooking({activity,space,date,start,finish,viewer}){
+            const title=activity==="longe"?"Nouvelle réservation de longe":"Nouvelle réservation de liberté";
+            const day=date.split("-").reverse().join("/");
+            ctx.waitUntil(sendAdminEventPush(env,title,`${viewer.first_name} · ${space} · ${day} de ${start} à ${finish}`,
+              "administration.html?section=activities"));
+          }
         });
         if(activityResponse)return activityResponse;
       }

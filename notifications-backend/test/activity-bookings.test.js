@@ -78,12 +78,35 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const date = addIsoDays(parisNow().date,1);
   const day = new Date(date+"T12:00:00Z").getUTCDay() || 7;
   await DB.prepare("INSERT INTO space_schedules(space_slug,day,opens_at,closes_at) VALUES ('manege',?,'08:00','20:00')").bind(day).run();
-  const env = {DB,ENVIRONMENT:"beta",ADMIN_TOKEN:"admin-fixture"};
+  const env = {DB,ENVIRONMENT:"beta",ADMIN_TOKEN:"admin-fixture",MAILER_ENDPOINT:"https://mail.fixture.invalid",
+    ADMIN_ONESIGNAL_APP_ID:"fixture-app",ADMIN_ONESIGNAL_REST_API_KEY:"fixture-key"};
+  await DB.prepare("INSERT INTO admin_push_subscriptions(subscription_id,created_at,updated_at) VALUES('fixture-device','','')").run();
+  const waits = [];
+  const pushEvents = [];
+  const emails = [];
+  const fetchOriginal = globalThis.fetch;
+  t.after(() => {globalThis.fetch = fetchOriginal;});
+  globalThis.fetch = async (target,options) => {
+    if (target === "https://api.onesignal.com/notifications") {
+      pushEvents.push(JSON.parse(options.body));
+      return Response.json({id:"mock-push"});
+    }
+    if (target === env.MAILER_ENDPOINT) {
+      const job = JSON.parse(options.body);
+      assert.equal(job.type,"activity_booking_cancelled");
+      const response = await call("/api/activity-mail/resolve","", "POST",{id:job.notificationId,token:job.token});
+      assert.equal(response.status,200);
+      const data = await response.json();
+      emails.push({job,data});
+      return Response.json(data.recipients.length ? {ok:true,sent:true} : {ok:true,noRecipient:true});
+    }
+    return fetchOriginal(target,options);
+  };
   const root = "/api/activity-bookings";
   const config = "/api/admin/activity-bookings?space=manege";
   const call = (path, key, method = "GET", data, bindings = env) => worker.fetch(new Request("https://fixture.invalid"+path,{
     method, headers: {authorization:"Bearer "+key, "content-type":"application/json"}, ...(data ? {body:JSON.stringify(data)} : {})
-  }),bindings,{waitUntil(){}});
+  }),bindings,{waitUntil(promise){waits.push(promise);}});
   const settings = {revision:0, duration:30, capacity:1, periods:[{day,start:"08:00",finish:"10:00"}]};
   const item = {activity:"longe",space:"manege",date,start:"08:00",finish:"08:30",horseId:1};
 
@@ -241,6 +264,8 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.ok(existing.some(row=>row.date===dayAfter));
 
   const staff = "/api/admin/activity-bookings/reservations";
+  const reason = {reason:"Entretien du sol"};
+  const staffCancel = id => call(staff+"/"+id,"admin-fixture","DELETE",reason);
   const staffSlot = {space:"manege",date,start:"17:30",finish:"18:00"};
   const noOwner = {...staffSlot,horseId:3};
   assert.equal((await call(staff,"a","POST",noOwner)).status,401);
@@ -271,7 +296,7 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.equal(events.length,1);
   assert.equal(events[0].sourceId,staffId);
   assert.equal(events[0].canCancel,true);
-  assert.equal((await call(staff+"/"+staffId,"admin-fixture","DELETE")).status,200);
+  assert.equal((await staffCancel(staffId)).status,200);
 
   const horseId = longeWon ? 2 : 1;
   const owner = longeWon ? "b" : "a";
@@ -284,5 +309,50 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.equal(owned.canCancel,false);
   assert.equal((await call(root+"/reservations/"+ownerBooking,owner,"DELETE")).status,404);
   assert.ok(!(await (await call(root+"/reservations",stranger)).json()).reservations.some(row=>row.id===ownerBooking));
-  assert.equal((await call(staff+"/"+ownerBooking,"admin-fixture","DELETE")).status,200);
+  assert.equal((await staffCancel(ownerBooking)).status,200);
+
+  const management = "/api/admin/activity-bookings/management";
+  const blocks = "/api/admin/activity-bookings/blocks";
+  assert.equal((await call(management,"a")).status,401);
+  const history = await (await call(management+"?view=history&space=manege","admin-fixture")).json();
+  assert.ok(history.entries.some(row=>row.id===42 && row.kind==="booking" && !row.removable));
+  assert.ok(history.entries.some(row=>row.kind==="cancelled" && row.horse && row.reason===reason.reason));
+  const ownedClientId = (await competingActivities.find(response=>response.status===201).json()).id;
+  assert.equal((await call(staff+"/"+ownedClientId,"admin-fixture","DELETE",{})).status,400);
+  const cancelledClient = await staffCancel(ownedClientId);
+  assert.equal(cancelledClient.status,200);
+  assert.equal((await cancelledClient.json()).email,"sent");
+  const email = emails.at(-1);
+  assert.equal(email.data.reason,reason.reason);
+  assert.equal(email.data.recipients[0].email,longeWon ? "a@example.test" : "b@example.test");
+  assert.equal((await call("/api/activity-mail/resolve","", "POST",{id:email.job.notificationId,token:email.job.token})).status,404);
+  assert.equal((await staffCancel(ownedClientId)).status,404);
+  await Promise.all(waits);
+  assert.ok(pushEvents.some(event=>event.url.endsWith("administration.html?section=activities") &&
+    event.include_subscription_ids.includes("fixture-device")));
+  assert.equal((await staffCancel(42)).status,404);
+
+  const liberty = {...staffSlot,activity:"liberte",start:"17:00",finish:"17:15",horseId:3};
+  const createdLiberty = await call(staff,"admin-fixture","POST",liberty);
+  assert.equal(createdLiberty.status,201);
+  const {id:libertyId} = await createdLiberty.json();
+  const listed = await (await call(management+"?space=manege&activity=liberte","admin-fixture")).json();
+  assert.deepEqual(listed.entries.map(row=>[row.id,row.kind,row.activity]),[[libertyId,"booking","liberte"]]);
+
+  const blockInput = {...staffSlot,activity:"longe",start:"17:00",finish:"17:30"};
+  assert.equal((await call(blocks,"a","POST",blockInput)).status,401);
+  assert.equal((await call(blocks,"admin-fixture","POST",blockInput)).status,409);
+  assert.equal((await staffCancel(libertyId)).status,200);
+  const listedSlots = await (await call(blocks+"?"+new URLSearchParams({activity:"longe",space:"manege",date}),"admin-fixture")).json();
+  assert.ok(listedSlots.slots.some(row=>row.start==="17:00"));
+  const blocked = await call(blocks,"admin-fixture","POST",blockInput);
+  assert.equal(blocked.status,201);
+  const {id:blockId} = await blocked.json();
+  assert.equal((await call(blocks,"admin-fixture","POST",blockInput)).status,409);
+  assert.ok((await (await call(libertyQuery,"b")).json()).slots.every(row=>row.state==="full" && row.blocked));
+  assert.equal((await call(root+"/reservations","b","POST",{...liberty,horseId:2})).status,409);
+  assert.ok((await (await call(management+"?activity=liberte","admin-fixture")).json()).entries
+    .some(row=>row.id===blockId && row.kind==="block"));
+  assert.equal((await call(blocks+"/"+blockId,"admin-fixture","DELETE")).status,200);
+  assert.ok((await (await call(libertyQuery,"b")).json()).slots.every(row=>row.state==="available"));
 });

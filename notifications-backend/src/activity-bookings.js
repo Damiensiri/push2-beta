@@ -132,12 +132,17 @@ export async function loadPlanningActivityBookings(db, week, horseIds, now) {
   }));
 }
 
+function loadActivityBlocks(db, space, date) {
+  return db.prepare("SELECT start,finish FROM activity_booking_blocks WHERE space=? AND date=?").bind(space,date).all();
+}
+
 export async function activityDay(env, activity, space, date, now, viewerId, allowsSlot) {
-  const [settings, booked, canUseSpace] = await Promise.all([
+  const [settings, booked, blocks, canUseSpace] = await Promise.all([
     bookingSettings(env.DB, activity, space),
     env.DB.prepare(`SELECT b.activity,b.start,b.finish, b.user_id=?1 OR (b.user_id IS NULL AND EXISTS(
         SELECT 1 FROM horse_owners o WHERE o.horse_id=b.horse_id AND o.user_id=?1)) AS requested
       FROM activity_bookings b WHERE b.space=?2 AND b.date=?3`).bind(viewerId, space, date).all(),
+    loadActivityBlocks(env.DB, space, date),
     allowsSlot(env, space, activity, date)
   ]);
   const dateException = hasActivityDateException(settings, date);
@@ -145,9 +150,10 @@ export async function activityDay(env, activity, space, date, now, viewerId, all
     const sameActivity = booked.results.filter(row => row.activity === activity && overlaps(row, slot));
     const requested = sameActivity.filter(row => row.requested && row.start === slot.start && row.finish === slot.finish).length;
     const available = date > now.date || slot.start > now.time;
-    const remaining = Math.max(0, settings.capacity - sameActivity.length);
+    const blocked = blocks.results.some(row => overlaps(row, slot));
+    const remaining = blocked ? 0 : Math.max(0, settings.capacity - sameActivity.length);
     const incompatible = booked.results.some(row => row.activity !== activity && overlaps(row, slot));
-    return {...slot, remaining, requested, state: !available ? "past" :
+    return {...slot, remaining, requested, ...(blocked ? {blocked:true} : {}), state: !available ? "past" :
       !canUseSpace(slot, dateException) || incompatible ? "unavailable" : remaining ? "available" : "full"};
   });
   return {slots, revision: settings.revision, capacity: settings.capacity};
@@ -178,17 +184,65 @@ export async function insertActivityBooking(db, {activity, space, date, start, f
         AND (?6 IS NULL OR EXISTS(SELECT 1 FROM horse_owners o WHERE o.user_id=?6 AND o.horse_id=h.id)))
       AND NOT EXISTS(SELECT 1 FROM activity_bookings b WHERE b.date=?3 AND (
         b.horse_id=?7 OR (b.space=?2 AND b.activity<>?1 AND b.start<?5 AND b.finish>?4)))
+      AND NOT EXISTS(SELECT 1 FROM activity_booking_blocks b WHERE b.space=?2 AND b.date=?3
+        AND b.start<?5 AND b.finish>?4)
       AND (SELECT COUNT(*) FROM activity_bookings b WHERE b.activity=?1 AND b.space=?2
         AND b.date=?3 AND b.start<?5 AND b.finish>?4) < ?10
     RETURNING id`).bind(activity, space, date, start, finish, userId, horseId, now, revision, capacity).first();
 }
 
-export function cancelActivityBooking(db, id, viewerId, now) {
-  return db.prepare(`DELETE FROM activity_bookings WHERE id=? AND user_id=?
-    AND (date>? OR (date=? AND start>?)) RETURNING id`).bind(id, viewerId, now.date, now.date, now.time).first();
+async function cancelActivityBooking(db, id, viewerId, now, reason = "") {
+  const criteria = "id=?1 AND (?2 IS NULL OR user_id=?2) AND (date>?3 OR (date=?3 AND start>?4))";
+  const values = [id,viewerId,now.date,now.time];
+  const mailToken = reason ? crypto.randomUUID() : null;
+  const [archived] = await db.batch([
+    db.prepare(`INSERT INTO activity_booking_cancellations(
+      activity,space,date,start,finish,horse,horse_id,user_id,cancelled_at,reason,mail_token,mail_status
+      ) SELECT activity,space,date,start,finish,(SELECT name FROM planning_horses WHERE id=horse_id),
+        horse_id,user_id,?5,?6,?7,CASE WHEN ?7 IS NULL THEN 'not_requested' ELSE 'pending' END
+      FROM activity_bookings WHERE ${criteria} RETURNING id`).bind(...values,now.iso,reason,mailToken),
+    db.prepare(`DELETE FROM activity_bookings WHERE ${criteria}`).bind(...values)
+  ]);
+  return archived.results.length ? {id:archived.results[0].id,mailToken} : null;
 }
 
-async function handleStaffLonge(request, url, env, context, now, cancellation) {
+export async function resolveActivityCancellationMail(env, id, token) {
+  if (!Number.isSafeInteger(id) || id < 1 || typeof token !== "string" || !/^[a-f0-9-]{36}$/.test(token)) return null;
+  const row = await env.DB.prepare(`SELECT activity,space,date,start,finish,horse,horse_id,user_id,reason
+    FROM activity_booking_cancellations WHERE id=? AND mail_token=? AND mail_status='pending'`).bind(id,token).first();
+  if (!row) return null;
+  const {results} = await env.DB.prepare(`SELECT u.email,u.first_name AS firstName FROM users u
+    WHERE u.email LIKE '%_@_%._%' AND (u.id=?1 OR (?1 IS NULL AND u.status='active' AND EXISTS(
+      SELECT 1 FROM horse_owners h WHERE h.horse_id=?2 AND h.user_id=u.id))) ORDER BY u.id`)
+    .bind(row.user_id,row.horse_id).all();
+  return {activity:row.activity,space:ACTIVITY_SPACES[row.space],date:row.date,start:row.start,finish:row.finish,
+    horse:row.horse,reason:row.reason,recipients:results};
+}
+
+async function emailActivityCancellation(env, archived) {
+  let status = "failed";
+  try {
+    if (env.MAILER_ENDPOINT) {
+      const response = await fetch(env.MAILER_ENDPOINT,{
+        method:"POST",headers:{"content-type":"text/plain;charset=UTF-8"},
+        body:JSON.stringify({type:"activity_booking_cancelled",notificationId:archived.id,token:archived.mailToken}),
+        signal:AbortSignal.timeout(25000)
+      });
+      const result = await response.json();
+      if (response.ok && result.ok) {
+        if (result.noRecipient) status = "no_recipient";
+        else if (result.sent || result.duplicate) status = "sent";
+      }
+    }
+  } catch (error) {
+    console.error("Email annulation activité",archived.id,error.name);
+  }
+  await env.DB.prepare("UPDATE activity_booking_cancellations SET mail_status=?,mail_token=NULL WHERE id=?")
+    .bind(status,archived.id).run();
+  return status;
+}
+
+async function handleStaffActivity(request, url, env, context, now, cancellation) {
   const {json, cors, isAdmin, readJson, allowsSlot} = context;
   const reply = (data, status = 200) => json(data, status, cors);
   const fail = (error, status) => reply({error}, status);
@@ -196,19 +250,22 @@ async function handleStaffLonge(request, url, env, context, now, cancellation) {
 
   const {method} = request;
   if (cancellation && method === "DELETE") {
-    const deleted = await env.DB.prepare(`DELETE FROM activity_bookings WHERE id=? AND user_id IS NULL AND activity='longe'
-      AND (date>? OR (date=? AND start>?)) RETURNING id`).bind(Number(cancellation[1]), now.date, now.date, now.time).first();
-    return deleted ? reply({deleted:true}) : fail("Réservation Backstage introuvable ou déjà commencée.", 404);
+    const input = await readJson(request).catch(() => null);
+    const reason = typeof input?.reason === "string" ? input.reason.trim() : "";
+    if (!reason || reason.length > 500) return fail("Saisissez un motif d’annulation de 1 à 500 caractères.",400);
+    const deleted = await cancelActivityBooking(env.DB, Number(cancellation[1]), null, now, reason);
+    if (!deleted) return fail("Réservation introuvable ou déjà commencée.",404);
+    return reply({deleted:true,email:await emailActivityCancellation(env,deleted)});
   }
   if (cancellation || !["GET","POST"].includes(method)) return fail("Méthode indisponible.", 405);
 
   const body = method === "POST" ? await readJson(request).catch(() => null) || {} : Object.fromEntries(url.searchParams);
-  const {space, date, start, finish} = body;
+  const {activity = "longe", space, date, start, finish} = body;
   const horseId = method === "GET" ? Number(body.horseId) : body.horseId;
   if (!validBookingDate(date) || date < now.date) {
     return fail("Choisissez la date du jour ou une date à venir.", 400);
   }
-  if (!Object.hasOwn(ACTIVITY_SPACES, space) || !Number.isSafeInteger(horseId) || horseId < 1) {
+  if (!Object.hasOwn(BOOKABLE_ACTIVITIES, activity) || !Object.hasOwn(ACTIVITY_SPACES, space) || !Number.isSafeInteger(horseId) || horseId < 1) {
     return fail("Choisissez un espace et un cheval valides.", 400);
   }
   const [horse, existing] = await Promise.all([
@@ -216,14 +273,64 @@ async function handleStaffLonge(request, url, env, context, now, cancellation) {
     env.DB.prepare("SELECT id FROM activity_bookings WHERE horse_id=? AND date=? LIMIT 1").bind(horseId,date).first()
   ]);
   if (!horse) return fail("Cheval actif introuvable.", 404);
-  const day = await activityDay(env, "longe", space, date, now, null, allowsSlot);
+  const day = await activityDay(env, activity, space, date, now, null, allowsSlot);
   const slots = day.slots.filter(slot => slot.state === "available");
   if (method === "GET") return reply({slots: existing ? [] : slots, alreadyBooked: Boolean(existing)});
   if (existing) return fail("Ce cheval a déjà une réservation de longe ou de liberté pour cette journée.", 409);
   if (!slots.some(slot => slot.start === start && slot.finish === finish)) return fail("Ce créneau n’est plus disponible.", 409);
-  const booking = await insertActivityBooking(env.DB, {activity:"longe",space,date,start,finish,horseId,userId:null,
+  const booking = await insertActivityBooking(env.DB, {activity,space,date,start,finish,horseId,userId:null,
     now:now.iso,revision:day.revision,capacity:day.capacity});
   return booking ? reply({id:booking.id}, 201) : fail("Le créneau ou le cheval n’est plus disponible.", 409);
+}
+
+async function listManagedActivities(db, now, history, offset, space, activity) {
+  const ended = "date < ?1 OR (date = ?1 AND finish <= ?2)";
+  const bookingRows = `SELECT ${BOOKING_COLUMNS},'booking' AS kind,
+    (date > ?1 OR (date = ?1 AND start > ?2)) AS removable,NULL AS reason,NULL AS email ${BOOKING_FROM}`;
+  const blockRows = `SELECT id,activity,space,date,start,finish,NULL AS horseId,NULL AS horse,'block' AS kind,
+    (date > ?1 OR (date = ?1 AND finish > ?2)) AS removable,NULL AS reason,NULL AS email FROM activity_booking_blocks`;
+  const filter = history ? ended : `NOT (${ended})`;
+  const archived = history ? `UNION ALL SELECT id,activity,space,date,start,finish,NULL,horse,'cancelled',0,reason,mail_status
+    FROM activity_booking_cancellations` : "";
+  const direction = history ? "DESC" : "ASC";
+  const {results} = await db.prepare(`WITH entries AS (
+    ${bookingRows} WHERE ${filter} UNION ALL ${blockRows} WHERE ${filter} ${archived}
+    ) SELECT * FROM entries WHERE (?3 IS NULL OR space=?3) AND (?4 IS NULL OR activity=?4 OR kind='block')
+    ORDER BY date ${direction}, start ${direction}, kind, id LIMIT 51 OFFSET ?5`)
+    .bind(now.date,now.time,space,activity,offset).all();
+  return {entries:results.slice(0,50),nextOffset:results.length > 50 ? offset + 50 : null};
+}
+
+async function handleActivityBlocks(request, url, env, context, now, blockId) {
+  const {json, cors, readJson, allowsSlot} = context;
+  const reply = (data, status = 200) => json(data, status, cors);
+  const fail = (error, status) => reply({error}, status);
+  const {method} = request;
+  if (blockId && method === "DELETE") {
+    const deleted = await env.DB.prepare(`DELETE FROM activity_booking_blocks WHERE id=?
+      AND (date>? OR (date=? AND finish>?)) RETURNING id`).bind(Number(blockId),now.date,now.date,now.time).first();
+    return deleted ? reply({deleted:true}) : fail("Blocage introuvable ou terminé.",404);
+  }
+  if (blockId || !["GET","POST"].includes(method)) return fail("Méthode indisponible.",405);
+
+  const input = method === "POST" ? await readJson(request).catch(() => null) || {} : Object.fromEntries(url.searchParams);
+  const {activity,space,date,start,finish} = input;
+  if (!Object.hasOwn(BOOKABLE_ACTIVITIES,activity) || !Object.hasOwn(ACTIVITY_SPACES,space) ||
+      !validBookingDate(date) || date < now.date) return fail("Choisissez une activité, un espace et une date valides.",400);
+
+  const day = await activityDay(env,activity,space,date,now,null,allowsSlot);
+  const slots = day.slots.filter(slot => slot.state === "available" && slot.remaining === day.capacity);
+  if (method === "GET") return reply({slots});
+  if (!slots.some(slot => slot.start === start && slot.finish === finish)) {
+    return fail("Ce créneau ne peut plus être bloqué.",409);
+  }
+  const block = await env.DB.prepare(`INSERT INTO activity_booking_blocks(activity,space,date,start,finish,created_at)
+    SELECT ?1,?2,?3,?4,?5,?6
+    WHERE EXISTS(SELECT 1 FROM activity_booking_settings WHERE activity=?1 AND space=?2 AND revision=?7)
+      AND NOT EXISTS(SELECT 1 FROM activity_bookings WHERE space=?2 AND date=?3 AND start<?5 AND finish>?4)
+      AND NOT EXISTS(SELECT 1 FROM activity_booking_blocks WHERE space=?2 AND date=?3 AND start<?5 AND finish>?4)
+    RETURNING id`).bind(activity,space,date,start,finish,now.iso,day.revision).first();
+  return block ? reply({id:block.id},201) : fail("Le créneau a changé ou vient d’être pris.",409);
 }
 
 export async function handleActivityBookings(request, url, env, context) {
@@ -231,14 +338,17 @@ export async function handleActivityBookings(request, url, env, context) {
   const {method} = request;
   const admin = pathname === "/api/admin/activity-bookings";
   const staff = pathname === "/api/admin/activity-bookings/reservations";
+  const management = pathname === "/api/admin/activity-bookings/management";
+  const blocks = pathname === "/api/admin/activity-bookings/blocks";
+  const blockRemoval = pathname.match(/^\/api\/admin\/activity-bookings\/blocks\/(\d+)$/);
   const staffCancellation = pathname.match(/^\/api\/admin\/activity-bookings\/reservations\/(\d+)$/);
   const config = pathname === "/api/activity-bookings";
   const calendar = pathname === "/api/activity-bookings/calendar";
   const bookings = pathname === "/api/activity-bookings/reservations";
   const cancellation = pathname.match(/^\/api\/activity-bookings\/reservations\/(\d+)$/);
-  if (!admin && !staff && !staffCancellation && !config && !calendar && !bookings && !cancellation) return null;
+  if (!admin && !staff && !staffCancellation && !management && !blocks && !blockRemoval && !config && !calendar && !bookings && !cancellation) return null;
 
-  const {json, cors, readJson, isAdmin, authenticatedUser, parisNow, addIsoDays, allowsSlot, calendarRules} = context;
+  const {json, cors, readJson, isAdmin, authenticatedUser, parisNow, addIsoDays, allowsSlot, calendarRules, notifyBooking} = context;
   const reply = (data, status = 200) => json(data, status, cors);
   const fail = (error, status) => reply({error}, status);
   const now = parisNow();
@@ -246,7 +356,19 @@ export async function handleActivityBookings(request, url, env, context) {
   const activity = searchParams.get("activity") || "longe";
   const space = searchParams.get("space");
 
-  if (staff || staffCancellation) return handleStaffLonge(request,url,env,context,now,staffCancellation);
+  if (staff || staffCancellation) return handleStaffActivity(request,url,env,context,now,staffCancellation);
+  if (management || blocks || blockRemoval) {
+    if (!isAdmin(request,env)) return fail("Non autorisé",401);
+    if (!management) return handleActivityBlocks(request,url,env,context,now,blockRemoval?.[1]);
+    if (method !== "GET") return fail("Méthode indisponible.",405);
+    const offset = Number(searchParams.get("offset") || 0);
+    if (!Number.isSafeInteger(offset) || offset < 0) return fail("Page invalide.",400);
+    const filterActivity = searchParams.get("activity");
+    if ((space && !Object.hasOwn(ACTIVITY_SPACES,space)) || (filterActivity && !Object.hasOwn(BOOKABLE_ACTIVITIES,filterActivity))) {
+      return fail("Filtre invalide.",400);
+    }
+    return reply(await listManagedActivities(env.DB,now,searchParams.get("view") === "history",offset,space || null,filterActivity || null));
+  }
 
   if (admin) {
     if (!isAdmin(request, env)) return fail("Non autorisé", 401);
@@ -254,15 +376,17 @@ export async function handleActivityBookings(request, url, env, context) {
     const preview = searchParams.get("date");
     if (method === "GET" && preview !== null) {
       if (!validBookingDate(preview)) return fail("Date invalide.", 400);
-      const [settings, reservations] = await Promise.all([
+      const [settings, reservations, blocks] = await Promise.all([
         bookingSettings(env.DB, activity, space),
         env.DB.prepare("SELECT activity,start,finish FROM activity_bookings WHERE space=? AND date=?")
-          .bind(space, preview).all()
+          .bind(space, preview).all(),
+        loadActivityBlocks(env.DB, space, preview)
       ]);
       const slots = slotsForDate(settings, preview).map(slot => {
         const overlapping = reservations.results.filter(row => overlaps(row, slot));
         return {...slot, bookings: overlapping.filter(row => row.activity === activity).length,
-          otherActivity: overlapping.some(row => row.activity !== activity)};
+          otherActivity: overlapping.some(row => row.activity !== activity),
+          blocked: blocks.results.some(row => overlaps(row,slot))};
       });
       return reply({slots});
     }
@@ -367,7 +491,10 @@ export async function handleActivityBookings(request, url, env, context) {
     }
     const booking = await insertActivityBooking(env.DB, {activity, space, date, start, finish, userId: viewer.id,
       horseId, now: now.iso, revision: day.revision, capacity: day.capacity});
-    if (booking) return reply({id: booking.id}, 201);
+    if (booking) {
+      notifyBooking({activity,space:ACTIVITY_SPACES[space],date,start,finish,viewer});
+      return reply({id: booking.id}, 201);
+    }
     if (await horseDayBooking(env.DB, viewer.id, horseId, date)) return fail(maxPerHorse, 409);
     return fail("La place a été prise, le planning a changé ou ce cheval ne peut pas être réservé.", 409);
   }

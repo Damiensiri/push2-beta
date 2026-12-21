@@ -129,7 +129,7 @@ function mountPlanner() {
       for (const slot of slots) {
         const labels = {full: "Complet", available: `${slot.remaining} place${slot.remaining > 1 ? "s" : ""} disponible${slot.remaining > 1 ? "s" : ""}`};
         const mine = slot.requested ? `${slot.requested > 1 ? slot.requested + " de vos réservations" : "Votre réservation"} · ` : "";
-        const row = slotRow(`${slot.start}–${slot.finish}`, mine + labels[slot.state]);
+        const row = slotRow(`${slot.start}–${slot.finish}`, mine + (slot.blocked ? "Réservé" : labels[slot.state]));
         if (slot.state === "available") {
           const button = element("button", "Réserver");
           button.type = "button";

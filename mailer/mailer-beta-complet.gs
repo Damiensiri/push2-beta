@@ -22,7 +22,7 @@ const MAILER_BETA = Object.freeze({
 });
 
 function doGet() {
-  return jsonResponse_({ ok: true, service: "mailer-beta", version: "2026-09-06-horse-health" });
+  return jsonResponse_({ ok: true, service: "mailer-beta", version: "2026-12-21-activites" });
 }
 
 function legacyDoPost_(e) {
@@ -342,8 +342,9 @@ function jsonResponse_(data) {
 function doPost(e) {
   var payload;
   try { payload = readPayload_(e); } catch (error) { return jsonResponse_({ok:false,definitelyNotSent:true,error:String(error.message)}); }
-  if (payload.type !== 'horse_health_reminder') return legacyDoPost_(e);
-  return healthReminderMail_(payload);
+  if (payload.type === 'activity_booking_cancelled') return activityCancellationMail_(payload);
+  if (payload.type === 'horse_health_reminder') return healthReminderMail_(payload);
+  return legacyDoPost_(e);
 }
 function healthReminderMail_(payload) {
   if (!Number.isInteger(payload.notificationId) || payload.notificationId < 1 || !/^[a-f0-9-]{36}$/.test(String(payload.token || ''))) return jsonResponse_({ok:false,definitelyNotSent:true,error:'Rappel invalide'});
@@ -370,5 +371,44 @@ function healthReminderMail_(payload) {
     return jsonResponse_({ok:true,sent:true,duplicate:false});
   } catch (error) {
     return jsonResponse_({ok:false,definitelyNotSent:!started,error:started?'Résultat de l’envoi à vérifier':'Service temporairement indisponible'});
+  } finally { try { lock.releaseLock(); } catch (_) {} }
+}
+
+
+function activityCancellationMail_(payload) {
+  if (!Number.isInteger(payload.notificationId) || payload.notificationId < 1 ||
+      !/^[a-f0-9-]{36}$/.test(String(payload.token || ""))) {
+    return jsonResponse_({ok:false,error:"Annulation invalide"});
+  }
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+    const key = "activity-cancellation:" + payload.notificationId + ":" + payload.token;
+    if (isDuplicate_(key)) return jsonResponse_({ok:true,duplicate:true});
+    const response = UrlFetchApp.fetch("https://ecurie-notifications-beta.damiensiri-pro.workers.dev/api/activity-mail/resolve", {
+      method:"post",contentType:"application/json",
+      payload:JSON.stringify({id:payload.notificationId,token:payload.token}),muteHttpExceptions:true
+    });
+    if (response.getResponseCode() !== 200) return jsonResponse_({ok:false,error:"Annulation indisponible"});
+    const booking = JSON.parse(response.getContentText());
+    if (!booking.recipients.length) return jsonResponse_({ok:true,noRecipient:true});
+    if (MailApp.getRemainingDailyQuota() - booking.recipients.length < MAILER_BETA.quotaReserve) {
+      return jsonResponse_({ok:false,error:"Quota email insuffisant"});
+    }
+    const activity = booking.activity === "longe" ? "longe" : "liberté";
+    const subject = "Annulation de votre réservation de " + activity;
+    const slot = dateFr_(validDate_(booking.date)) + " de " + booking.start + " à " + booking.finish;
+    for (const recipient of booking.recipients) {
+      const customer = validateCustomer_(recipient);
+      const body = "Bonjour " + customer.firstName + ",\n\n" +
+        "Votre réservation de " + activity + " pour " + booking.horse +
+        " a été annulée.\n" + booking.space + " · " + slot + "\n\n" +
+        "Motif : " + booking.reason + "\n\nÉcurie Damien Siri";
+      MailApp.sendEmail({to:customer.email,subject,body,name:MAILER_BETA.senderName});
+    }
+    remember_(key);
+    return jsonResponse_({ok:true,sent:true});
+  } catch (error) {
+    return jsonResponse_({ok:false,error:"Envoi incomplet ou indisponible"});
   } finally { try { lock.releaseLock(); } catch (_) {} }
 }
