@@ -173,20 +173,41 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.equal(legacySave.status,200);
   assert.deepEqual((await legacySave.json()).settings.datedPeriods,datedPeriods);
 
-  await DB.prepare("UPDATE spaces SET liberte='oui' WHERE slug='manege'").run();
+  await DB.prepare("UPDATE spaces SET liberte='auto' WHERE slug='manege'").run();
+  await DB.batch([
+    DB.prepare(`INSERT INTO activity_programs(id,name,starts_on,enabled,created_at,updated_at)
+      VALUES(1,'Auto NON pour la liberté',?,'oui','','')`).bind(date),
+    DB.prepare(`INSERT INTO activity_program_entries(program_id,space_slug,day,activity,enabled)
+      VALUES(1,'manege',?,'liberte','non')`).bind(day)
+  ]);
   const libertyConfig = config + "&activity=liberte";
   const libertyDefault = await (await call(libertyConfig,"admin-fixture")).json();
   assert.equal(libertyDefault.settings.duration,15);
   assert.equal(libertyDefault.settings.capacity,1);
-  assert.equal((await call(libertyConfig,"admin-fixture","PUT",{
-    ...libertyDefault.settings,datedPeriods:[{date,start:"17:00",finish:"17:30"}]
-  })).status,200);
-
   const libertyCalendar = calendar+"?activity=liberte";
   const libertyQuery = query+"&activity=liberte";
+  const libertyWeekly = {...libertyDefault.settings,periods:[{day,start:"17:00",finish:"17:30"}]};
+  assert.equal((await call(libertyConfig,"admin-fixture","PUT",libertyWeekly)).status,200);
+  assert.ok((await (await call(libertyQuery,"b")).json()).slots.every(row=>row.state==="unavailable"));
+  assert.deepEqual((await (await call(libertyCalendar,"b")).json()).spaces,[]);
+  assert.equal((await access()).liberte,"non");
+
+  assert.equal((await call(libertyConfig,"admin-fixture","PUT",{
+    ...libertyWeekly,revision:1,datedPeriods:[{date,start:"16:45",finish:"17:30"}]
+  })).status,200);
   assert.deepEqual((await (await call(libertyCalendar,"b")).json()).spaces,[{space:"manege",dates:[date]}]);
+  assert.equal((await access()).liberte,"reservation");
   const libertySlots = (await (await call(libertyQuery,"b")).json()).slots;
-  assert.deepEqual(libertySlots.map(({start,finish})=>[start,finish]),[["17:00","17:15"],["17:15","17:30"]]);
+  assert.deepEqual(libertySlots.map(({start,finish,state})=>[start,finish,state]),[
+    ["16:45","17:00","unavailable"],["17:00","17:15","available"],["17:15","17:30","available"]
+  ]);
+  await DB.prepare("UPDATE spaces SET liberte='non' WHERE slug='manege'").run();
+  assert.ok((await (await call(libertyQuery,"b")).json()).slots.every(row=>row.state==="unavailable"));
+  assert.equal((await access()).liberte,"non");
+  await DB.prepare("UPDATE spaces SET liberte='auto' WHERE slug='manege'").run();
+  assert.equal((await call(libertyConfig,"admin-fixture","PUT",{
+    ...libertyWeekly,revision:2,datedPeriods:[{date,start:"17:00",finish:"17:30"}]
+  })).status,200);
   const competingActivities = await Promise.all([
     call(root+"/reservations","a","POST",{...item,start:"17:00",finish:"17:30"}),
     call(root+"/reservations","b","POST",{...item,activity:"liberte",start:"17:15",finish:"17:30",horseId:2})
@@ -205,8 +226,8 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const longeWon = competingActivities[0].status === 201;
   assert.equal(longePreview.slots[0].bookings,longeWon ? 1 : 0);
   assert.equal(longePreview.slots[0].otherActivity,!longeWon);
-  assert.equal(libertyPreview.slots[1].bookings,longeWon ? 0 : 1);
-  assert.equal(libertyPreview.slots[1].otherActivity,longeWon);
+  assert.equal(libertyPreview.slots.find(row=>row.start==="17:15").bookings,longeWon ? 0 : 1);
+  assert.equal(libertyPreview.slots.find(row=>row.start==="17:15").otherActivity,longeWon);
   if (!longeWon) {
     const secondActivity = await call(root+"/reservations","b","POST",{
       ...item, horseId:2, start:"17:30", finish:"18:00"

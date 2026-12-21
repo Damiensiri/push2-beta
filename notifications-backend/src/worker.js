@@ -1,4 +1,4 @@
-import {handleActivityBookings, loadPlanningActivityBookings, slotsForDate} from "./activity-bookings.js";
+import {handleActivityBookings, hasActivityDateException, loadPlanningActivityBookings, slotsForDate} from "./activity-bookings.js";
 import {isWorkReservationSpace,reservationWeekStart,validateWorkReservations,loadWorkReservationWeek,saveWorkReservationWeek,loadPublicWorkReservations,applyActiveWorkReservation} from "./work-reservations.js";
 import {handleHorseHealth,processHorseReminders,resolveHealthMail} from './horse-health.js';
 import {validateBookingHorses,bookingHorseInsert,bookingHorseOptions,bookingHorsesJson,paddockLabelSql} from './paddock-horses.js';
@@ -2182,7 +2182,8 @@ async function loadPublicStatuses(env,date=new Date(),dateOverride="",includeAct
       current.activityAccess=Object.fromEntries(["liberte","longe"].map(key=>{
         const settings=settingsByActivity.get(space.slug+":"+key);
         const permitted=activitySlotRule(space,schedule,key,activity?.[key],reservedTimes);
-        const hasSlots=settings&&slotsForDate(settings,effectiveDate).some(permitted);
+        const dateException=settings&&hasActivityDateException(settings,effectiveDate);
+        const hasSlots=settings&&slotsForDate(settings,effectiveDate).some(slot=>permitted(slot,dateException));
         const unavailable=["ferme","hors-service","reserve"].includes(current.statut_auto);
         const mode=unavailable?"non":hasSlots?"reservation":current[key]==="oui"?"libre":"non";
         return [key,mode];
@@ -2238,12 +2239,13 @@ async function loadActivityCalendarRules(env,activity,dates){
 function activitySlotRule(base,schedule,activity,automatic,reservations){
   if(!base||!isOpenSchedule(schedule))return ()=>false;
   const space={...base,...spaceProgramFields(schedule,base)};
-  return ({start,finish})=>{
+  return ({start,finish},dateException=false)=>{
     if(reservations.some(row=>row.start<finish&&row.finish>start))return false;
+    const mode=space[activity];
+    if(mode!=="oui"&&mode!=="auto")return false;
     for(let time=timeToMinutes(start);time<timeToMinutes(finish);time++){
       if(calculateStatus(space.manual_status,schedule,time)!=="ouvert")return false;
-      const enabled=space[activity]==="auto"?effectiveActivityValue(automatic,time):space[activity];
-      if(enabled!=="oui")return false;
+      if(mode==="auto"&&!dateException&&effectiveActivityValue(automatic,time)!=="oui")return false;
     }
     return true;
   };

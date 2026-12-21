@@ -84,6 +84,10 @@ function overlaps(a, b) {
   return a.start < b.finish && b.start < a.finish;
 }
 
+export function hasActivityDateException(settings, date) {
+  return (settings.datedPeriods || []).some(row => row.date === date);
+}
+
 export function slotsForDate(settings, date) {
   const day = weekday(date);
   const exception = (settings.datedPeriods || []).filter(row => row.date === date);
@@ -136,6 +140,7 @@ export async function activityDay(env, activity, space, date, now, viewerId, all
       FROM activity_bookings b WHERE b.space=?2 AND b.date=?3`).bind(viewerId, space, date).all(),
     allowsSlot(env, space, activity, date)
   ]);
+  const dateException = hasActivityDateException(settings, date);
   const slots = slotsForDate(settings, date).map(slot => {
     const sameActivity = booked.results.filter(row => row.activity === activity && overlaps(row, slot));
     const requested = sameActivity.filter(row => row.requested && row.start === slot.start && row.finish === slot.finish).length;
@@ -143,7 +148,7 @@ export async function activityDay(env, activity, space, date, now, viewerId, all
     const remaining = Math.max(0, settings.capacity - sameActivity.length);
     const incompatible = booked.results.some(row => row.activity !== activity && overlaps(row, slot));
     return {...slot, remaining, requested, state: !available ? "past" :
-      !canUseSpace(slot) || incompatible ? "unavailable" : remaining ? "available" : "full"};
+      !canUseSpace(slot, dateException) || incompatible ? "unavailable" : remaining ? "available" : "full"};
   });
   return {slots, revision: settings.revision, capacity: settings.capacity};
 }
@@ -306,7 +311,7 @@ export async function handleActivityBookings(request, url, env, context) {
         const slots = slotsForDate(settings, date).filter(slot => date > now.date || slot.start > now.time);
         if (!slots.length) continue;
         if (!candidates.has(date)) candidates.set(date, []);
-        candidates.get(date).push({space: row.space, slots});
+        candidates.get(date).push({space: row.space, slots, dateException: hasActivityDateException(settings, date)});
       }
     }
     if (!candidates.size) return reply({spaces: []});
@@ -324,10 +329,10 @@ export async function handleActivityBookings(request, url, env, context) {
     }
     const eligible = new Map();
     for (const [date, entries] of candidates) {
-      for (const {space, slots} of entries) {
+      for (const {space, slots, dateException} of entries) {
         const permitted = rules(space, date);
         const reserved = reservedBySpaceAndDate.get(space + ":" + date) || [];
-        if (!slots.some(slot => permitted(slot) && !reserved.some(row => overlaps(row, slot)))) continue;
+        if (!slots.some(slot => permitted(slot, dateException) && !reserved.some(row => overlaps(row, slot)))) continue;
         if (!eligible.has(space)) eligible.set(space, []);
         eligible.get(space).push(date);
       }
