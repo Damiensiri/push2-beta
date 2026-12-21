@@ -79,7 +79,7 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const day = new Date(date+"T12:00:00Z").getUTCDay() || 7;
   await DB.prepare("INSERT INTO space_schedules(space_slug,day,opens_at,closes_at) VALUES ('manege',?,'08:00','20:00')").bind(day).run();
   const env = {DB,ENVIRONMENT:"beta",ADMIN_TOKEN:"admin-fixture",MAILER_ENDPOINT:"https://mail.fixture.invalid",
-    ADMIN_ONESIGNAL_APP_ID:"fixture-app",ADMIN_ONESIGNAL_REST_API_KEY:"fixture-key"};
+    ONESIGNAL_APP_ID:"fixture-app",ONESIGNAL_REST_API_KEY:"fixture-key",PUSH_ENABLED:"true"};
   await DB.prepare("INSERT INTO admin_push_subscriptions(subscription_id,created_at,updated_at) VALUES('fixture-device','','')").run();
   const waits = [];
   const pushEvents = [];
@@ -329,7 +329,7 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.equal((await staffCancel(ownedClientId)).status,404);
   await Promise.all(waits);
   assert.ok(pushEvents.some(event=>event.url.endsWith("administration.html?section=activities") &&
-    event.include_subscription_ids.includes("fixture-device")));
+    event.app_id==="fixture-app" && event.include_subscription_ids.includes("fixture-device")));
   assert.equal((await staffCancel(42)).status,404);
 
   const liberty = {...staffSlot,activity:"liberte",start:"17:00",finish:"17:15",horseId:3};

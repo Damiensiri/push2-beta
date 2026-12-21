@@ -45,7 +45,7 @@ export default{
             const title=activity==="longe"?"Nouvelle réservation de longe":"Nouvelle réservation de liberté";
             const day=date.split("-").reverse().join("/");
             ctx.waitUntil(sendAdminEventPush(env,title,`${viewer.first_name} · ${space} · ${day} de ${start} à ${finish}`,
-              "administration.html?section=activities"));
+              "administration.html?section=activities",{useSharedBetaApp:true}));
           }
         });
         if(activityResponse)return activityResponse;
@@ -4250,15 +4250,19 @@ async function notifyRealtime(env,type){
   });
 }
 
-async function sendAdminEventPush(env,title,message,page){
-  if(!env.ADMIN_ONESIGNAL_APP_ID||!env.ADMIN_ONESIGNAL_REST_API_KEY)return{sent:false,disabled:true};
+async function sendAdminEventPush(env,title,message,page,{useSharedBetaApp=false}={}){
+  const hasAdminApp=Boolean(env.ADMIN_ONESIGNAL_APP_ID&&env.ADMIN_ONESIGNAL_REST_API_KEY);
+  const sharedBetaApp=useSharedBetaApp&&env.ENVIRONMENT==="beta"&&isPushEnabled(env);
+  if(!hasAdminApp&&!sharedBetaApp)return{sent:false,disabled:true};
+  const appId=hasAdminApp?env.ADMIN_ONESIGNAL_APP_ID:env.ONESIGNAL_APP_ID;
+  const apiKey=hasAdminApp?env.ADMIN_ONESIGNAL_REST_API_KEY:env.ONESIGNAL_REST_API_KEY;
   try{
     const result=await env.DB.prepare("SELECT subscription_id FROM admin_push_subscriptions ORDER BY updated_at DESC").all();
     const subscriptionIds=result.results.map(row=>row.subscription_id).filter(Boolean);
     if(!subscriptionIds.length)return{sent:false,noSubscribers:true};
     const response=await fetch("https://api.onesignal.com/notifications",{method:"POST",headers:{
-      "authorization":`Key ${env.ADMIN_ONESIGNAL_REST_API_KEY}`,"content-type":"application/json; charset=utf-8"},body:JSON.stringify({
-        app_id:env.ADMIN_ONESIGNAL_APP_ID,include_subscription_ids:subscriptionIds,
+      "authorization":`Key ${apiKey}`,"content-type":"application/json; charset=utf-8"},body:JSON.stringify({
+        app_id:appId,include_subscription_ids:subscriptionIds,
         headings:{fr:title,en:title},contents:{fr:message,en:message},
         url:`https://damiensiri.github.io/backstage-beta/${page}`
       })});
