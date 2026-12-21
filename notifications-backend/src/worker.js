@@ -35,7 +35,7 @@ export default{
     try{
       if(env.ENVIRONMENT==="beta"){
         const activityResponse=await handleActivityBookings(request,url,env,{
-          json,cors,readJson,isAdmin,authenticatedUser,parisNow,addIsoDays,allowsSlot:loadActivitySlotRules
+          json,cors,readJson,isAdmin,authenticatedUser,parisNow,addIsoDays,allowsSlot:loadActivitySlotRules,calendarRules:loadActivityCalendarRules
         });
         if(activityResponse)return activityResponse;
       }
@@ -2187,10 +2187,39 @@ async function loadActivitySlotRules(env,slug,activity,date){
     env.DB.prepare("SELECT published_json FROM work_reservation_weeks WHERE week_start=?").bind(reservationWeekStart(date)).first()
   ]);
   const schedule=schedules.find(row=>row.space_slug===slug&&Number(row.day)===dayNumberFromIsoDate(date));
+  const reservations=JSON.parse(week?.published_json||"[]").filter(row=>row.space===slug&&row.date===date);
+  return activitySlotRule(base,schedule,activity,activities[slug]?.[activity],reservations);
+}
+
+async function loadActivityCalendarRules(env,activity,dates){
+  const [spaces,schedules,programs,weeks]=await Promise.all([
+    env.DB.prepare("SELECT * FROM spaces WHERE slug IN ('carriere','manege')").all(),
+    loadEffectiveSpaceSchedulesByDateRange(env,dates),
+    loadActivityPrograms(env),
+    env.DB.prepare("SELECT published_json FROM work_reservation_weeks WHERE week_start BETWEEN ? AND ?")
+      .bind(reservationWeekStart(dates[0]),reservationWeekStart(dates.at(-1))).all()
+  ]);
+  const workReservations=new Map();
+  for(const week of weeks.results){
+    for(const row of JSON.parse(week.published_json||"[]")){
+      const key=row.space+":"+row.date;
+      if(!workReservations.has(key))workReservations.set(key,[]);
+      workReservations.get(key).push(row);
+    }
+  }
+  const baseBySlug=new Map(spaces.results.map(space=>[space.slug,space]));
+  return (slug,date)=>{
+    const day=dayNumberFromIsoDate(date);
+    const schedule=schedules[date]?.find(row=>row.space_slug===slug&&Number(row.day)===day);
+    const program=programs.find(row=>row.enabled==="oui"&&row.startsOn<=date&&(!row.endsOn||row.endsOn>=date));
+    const automatic=program?.entries.find(row=>row.spaceSlug===slug&&row.day===day&&row.activity===activity);
+    return activitySlotRule(baseBySlug.get(slug),schedule,activity,automatic,workReservations.get(slug+":"+date)||[]);
+  };
+}
+
+function activitySlotRule(base,schedule,activity,automatic,reservations){
   if(!base||!isOpenSchedule(schedule))return ()=>false;
   const space={...base,...spaceProgramFields(schedule,base)};
-  const reservations=JSON.parse(week?.published_json||"[]").filter(row=>row.space===slug&&row.date===date);
-  const automatic=activities[slug]?.[activity];
   return ({start,finish})=>{
     if(reservations.some(row=>row.start<finish&&row.finish>start))return false;
     for(let time=timeToMinutes(start);time<timeToMinutes(finish);time++){

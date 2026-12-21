@@ -138,11 +138,12 @@ export async function handleActivityBookings(request, url, env, context) {
   const {method} = request;
   const admin = pathname === "/api/admin/activity-bookings";
   const config = pathname === "/api/activity-bookings";
+  const calendar = pathname === "/api/activity-bookings/calendar";
   const bookings = pathname === "/api/activity-bookings/reservations";
   const cancellation = pathname.match(/^\/api\/activity-bookings\/reservations\/(\d+)$/);
-  if (!admin && !config && !bookings && !cancellation) return null;
+  if (!admin && !config && !calendar && !bookings && !cancellation) return null;
 
-  const {json, cors, readJson, isAdmin, authenticatedUser, parisNow, addIsoDays, allowsSlot} = context;
+  const {json, cors, readJson, isAdmin, authenticatedUser, parisNow, addIsoDays, allowsSlot, calendarRules} = context;
   const reply = (data, status = 200) => json(data, status, cors);
   const fail = (error, status) => reply({error}, status);
   const now = parisNow();
@@ -178,6 +179,36 @@ export async function handleActivityBookings(request, url, env, context) {
     const data = await listActivityBookings(env.DB, viewer.id, now.date);
     const reservations = data.results.filter(row => row.date > now.date || row.finish > now.time);
     return reply({reservations: reservations.map(row => ({...row, canCancel: row.date > now.date || row.start > now.time}))});
+  }
+
+  if (calendar && method === "GET") {
+    if (!Object.hasOwn(BOOKABLE_ACTIVITIES, activity)) return fail("Activité invalide.", 400);
+    const configured = await env.DB.prepare("SELECT space,settings_json FROM activity_booking_settings WHERE activity=?")
+      .bind(activity).all();
+    const candidates = new Map();
+    for (const row of configured.results) {
+      const settings = JSON.parse(row.settings_json);
+      for (let offset = 0; offset < BOOKING_DAYS; offset++) {
+        const date = addIsoDays(now.date, offset);
+        const slots = slotsForDate(settings, date).filter(slot => date > now.date || slot.start > now.time);
+        if (!slots.length) continue;
+        if (!candidates.has(date)) candidates.set(date, []);
+        candidates.get(date).push({space: row.space, slots});
+      }
+    }
+    if (!candidates.size) return reply({spaces: []});
+
+    const rules = await calendarRules(env, activity, [...candidates.keys()].sort());
+    const eligible = new Map();
+    for (const [date, entries] of candidates) {
+      for (const {space, slots} of entries) {
+        if (!slots.some(rules(space, date))) continue;
+        if (!eligible.has(space)) eligible.set(space, []);
+        eligible.get(space).push(date);
+      }
+    }
+    return reply({spaces: Object.keys(ACTIVITY_SPACES).filter(space => eligible.has(space))
+      .map(space => ({space, dates: eligible.get(space).sort()}))});
   }
 
   if (config && method === "GET") {

@@ -1,7 +1,8 @@
 const API = "https://ecurie-notifications-beta.damiensiri-pro.workers.dev/api/activity-bookings";
 const spaces = {carriere: "Carrière", manege: "Manège"};
 const formatDate = new Intl.DateTimeFormat("fr-FR", {dateStyle: "long", timeZone: "UTC"});
-const todayInParis = new Intl.DateTimeFormat("en-CA", {year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Europe/Paris"});
+const dateOption = new Intl.DateTimeFormat("fr-FR", {weekday: "short", day: "numeric", month: "short", timeZone: "UTC"});
+const reservationsPage = "mesreservations.html?v=20261221-longe-beta2";
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -37,12 +38,37 @@ function mountPlanner() {
   const status = document.getElementById("activity-status");
   let generation = 0;
   let saving = false;
-
-  const today = Object.fromEntries(todayInParis.formatToParts(new Date()).map(({type, value}) => [type, value]));
-  date.min = `${today.year}-${today.month}-${today.day}`;
-  date.value = date.min;
+  let choices = [];
   const requestedSpace = new URLSearchParams(location.search).get("space");
-  if (Object.hasOwn(spaces, requestedSpace)) space.value = requestedSpace;
+
+  function setDates(selected) {
+    const dates = choices.find(entry => entry.space === space.value)?.dates || [];
+    date.replaceChildren(...dates.map(value => new Option(dateOption.format(new Date(value + "T12:00:00Z")), value)));
+    if (dates.includes(selected)) date.value = selected;
+  }
+
+  async function loadCalendar(message = "") {
+    if (saving) return;
+    const version = ++generation;
+    status.textContent = message || "Chargement des créneaux…";
+    list.replaceChildren();
+    try {
+      const data = await api("/calendar?activity=longe");
+      if (version !== generation) return;
+      const selectedSpace = space.value || requestedSpace;
+      const selectedDate = date.value;
+      choices = data.spaces;
+      space.replaceChildren(...choices.map(entry => new Option(spaces[entry.space], entry.space)));
+      if (choices.some(entry => entry.space === selectedSpace)) space.value = selectedSpace;
+      setDates(selectedDate);
+      filters.hidden = !choices.length;
+      space.disabled = choices.length === 1;
+      await refresh(message);
+    } catch (error) {
+      if (version !== generation) return;
+      status.textContent = error.message;
+    }
+  }
 
   function setButtons() {
     list.querySelectorAll("button").forEach(button => {button.disabled = saving || !horse.value;});
@@ -53,18 +79,15 @@ function mountPlanner() {
     saving = true;
     filters.disabled = true;
     setButtons();
-    let message;
     try {
       await api("/reservations", {method: "POST", body: JSON.stringify({
         activity: "longe", space: space.value, date: date.value, start: slot.start, finish: slot.finish, horseId: Number(horse.value)
       })});
-      message = "Réservation confirmée.";
+      location.assign(reservationsPage + "&longe=confirmee#mes-activites");
     } catch (error) {
-      message = error.message;
-    } finally {
       saving = false;
       filters.disabled = false;
-      await refresh(message);
+      await loadCalendar(error.message);
     }
   }
 
@@ -74,24 +97,22 @@ function mountPlanner() {
     const selected = horse.value;
     status.textContent = message || "Chargement des créneaux…";
     list.replaceChildren();
-    if (!date.value || !date.validity.valid) {
-      status.textContent = "Choisissez une date dans la période proposée.";
+    if (!date.value) {
+      status.textContent = message || "Aucun créneau à réserver pour le moment.";
       return;
     }
     try {
       const params = new URLSearchParams({activity: "longe", space: space.value, date: date.value});
       const data = await api("?" + params);
       if (version !== generation) return;
-      date.min = data.today;
-      date.max = data.lastDate;
       horse.replaceChildren(new Option("Choisir un cheval", ""), ...data.horses.map(row => new Option(row.name, row.id)));
       if (data.horses.some(row => String(row.id) === selected)) horse.value = selected;
       else if (data.horses.length === 1) horse.value = String(data.horses[0].id);
-      const slots = data.slots.filter(slot => slot.state !== "past");
+      const slots = data.slots.filter(slot => ["available", "full"].includes(slot.state));
       status.textContent = message || (!slots.length ? "Aucun créneau ce jour pour cet espace." :
         !data.horses.length ? "Aucun cheval actif n’est associé à votre compte." : "");
       for (const slot of slots) {
-        const labels = {full: "Complet", unavailable: "Indisponible", available: `${slot.remaining} place${slot.remaining > 1 ? "s" : ""} disponible${slot.remaining > 1 ? "s" : ""}`};
+        const labels = {full: "Complet", available: `${slot.remaining} place${slot.remaining > 1 ? "s" : ""} disponible${slot.remaining > 1 ? "s" : ""}`};
         const mine = slot.requested ? `${slot.requested > 1 ? slot.requested + " de vos réservations" : "Votre réservation"} · ` : "";
         const row = slotRow(`${slot.start}–${slot.finish}`, mine + labels[slot.state]);
         if (slot.state === "available") {
@@ -109,10 +130,18 @@ function mountPlanner() {
     }
   }
 
-  date.onchange = space.onchange = () => refresh();
+  date.onchange = () => refresh();
+  space.onchange = () => {setDates(date.value); refresh();};
   horse.onchange = setButtons;
-  document.addEventListener("visibilitychange", () => {if (!document.hidden) refresh();});
-  refresh();
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) {
+      saving = false;
+      filters.disabled = false;
+      loadCalendar();
+    }
+  });
+  document.addEventListener("visibilitychange", () => {if (!document.hidden) loadCalendar();});
+  loadCalendar();
 }
 
 function mountReservations(section) {
@@ -153,9 +182,31 @@ function mountReservations(section) {
     }
   }
 
-  load();
+  const url = new URL(location.href);
+  const confirmed = url.searchParams.get("longe") === "confirmee";
+  if (confirmed) {
+    url.searchParams.delete("longe");
+    history.replaceState(history.state, "", url);
+  }
+  load(confirmed ? "Réservation de longe confirmée." : "").then(() => {
+    if (location.hash === "#mes-activites" && !section.hidden) section.scrollIntoView({block: "start"});
+  });
 }
 
+const workLink = document.getElementById("work-longe-link");
+if (workLink) {
+  async function updateWorkLink() {
+    try {
+      const {spaces} = await api("/calendar?activity=longe");
+      workLink.hidden = spaces.length === 0;
+    } catch {
+      workLink.hidden = true;
+    }
+  }
+  window.addEventListener("pageshow", event => {if (event.persisted) updateWorkLink();});
+  document.addEventListener("visibilitychange", () => {if (!document.hidden) updateWorkLink();});
+  updateWorkLink();
+}
 if (document.getElementById("activity-planner")) mountPlanner();
 const reservations = document.getElementById("mes-activites");
 if (reservations) mountReservations(reservations);

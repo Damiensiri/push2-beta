@@ -84,6 +84,20 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   dayData = await (await call(query,winner)).json();
   assert.deepEqual(dayData.slots.map(row => row.state),["unavailable","unavailable","unavailable","available"]);
   assert.equal((await call(root+"/reservations","a","POST",item)).status,409);
-  assert.equal((await call(config,"admin-fixture","PUT",{...settings,revision:1,blockedDates:[date]})).status,200);
+  await DB.prepare(`INSERT INTO hour_exceptions(date,scope,target_slug,manual_status,opens_at,closes_at,created_at,updated_at)
+    VALUES(?,'work','manege','ferme','14:00','17:00','','')
+    ON CONFLICT(date,scope,target_slug) DO UPDATE SET opens_at='14:00',closes_at='17:00'`).bind(date).run();
+  const afternoon = {day,start:"13:30",finish:"17:30"};
+  assert.equal((await call(config,"admin-fixture","PUT",{...settings,revision:1,periods:[afternoon]})).status,200);
+  dayData = await (await call(query,winner)).json();
+  assert.equal(dayData.slots[0].state,"available");
+  assert.ok(dayData.slots.slice(1,-1).every(row => row.state === "unavailable"));
+  assert.equal(dayData.slots.at(-1).state,"available");
+  const calendar = root+"/calendar";
+  assert.ok((await (await call(calendar,winner)).json()).spaces[0].dates.includes(date));
+  assert.equal((await call(config,"admin-fixture","PUT",{...settings,revision:2,periods:[afternoon],blockedDates:[date]})).status,200);
   assert.deepEqual((await (await call(query,winner)).json()).slots,[]);
+  const remaining = (await (await call(calendar,winner)).json()).spaces;
+  assert.ok(!remaining.some(entry=>entry.space==="carriere"));
+  assert.ok(!remaining.some(entry=>entry.dates.includes(date)));
 });

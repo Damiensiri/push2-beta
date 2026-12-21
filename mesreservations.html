@@ -22,7 +22,7 @@
 <link rel="stylesheet" href="assets/css/themes/spring.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/pages/mesreservations.css?v=20261117-cours-airy1">
 <script src="assets/js/paddock-horses.js?v=20261117-cours-airy1"></script>
-<link rel="stylesheet" href="assets/css/pages/activity-bookings.css?v=20261221-longe-beta1">
+<link rel="stylesheet" href="assets/css/pages/activity-bookings.css?v=20261221-longe-beta2">
 </head>
 
 <body class="app-page mesreservations-page">
@@ -42,9 +42,8 @@
 
 <div id="paddockCard"></div>
 
-<section id="mes-activites" aria-labelledby="activity-bookings-title" hidden>
-  <h2 class="section-title" id="activity-bookings-title">Longe</h2>
-  <p>Les fermetures et réservations des espaces restent prioritaires.</p>
+<section id="mes-activites" class="card" aria-labelledby="activity-bookings-title" hidden>
+  <h2 id="activity-bookings-title">Réservations de longe</h2>
   <p id="activity-booking-status" role="status"></p>
   <div id="activity-bookings-list"></div>
 </section>
@@ -434,7 +433,7 @@ count++
 /* ===== VIDE ===== */
 
 if(count===0){
-avenir.innerHTML='<div class="empty">Aucune réservation à venir</div>'
+avenir.innerHTML='<div class="empty" data-no-upcoming>Aucune réservation à venir</div>'
 }
 
 }
@@ -485,6 +484,6 @@ else if(type==="paddock-accounts")loadPaddockCard()
 </script>
 <script src="assets/js/status-realtime.js?v=20261117-cours-airy1"></script>
 
-<script type="module" src="assets/js/pages/activity-bookings.js?v=20261221-longe-beta1"></script>
+<script type="module" src="assets/js/pages/activity-bookings.js?v=20261221-longe-beta2"></script>
 </body>
 </html>
