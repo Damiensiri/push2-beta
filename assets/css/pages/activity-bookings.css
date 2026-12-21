@@ -5,7 +5,7 @@
   padding:12px 18px;
 }
 
-.activity-panel, .activity-slot, .activity-content [role="status"], .activity-link, .activity-intro, .activity-booking-rules{
+.activity-panel, .activity-slot, .activity-content [role="status"], .activity-link, .activity-guidance{
   min-inline-size:0;
   margin:0;
   padding:12px;
@@ -78,12 +78,12 @@
 }
 .activity-panel select:disabled{opacity:1}
 
-.activity-intro{font-size:14px;line-height:1.5}
+.activity-intro{margin:0;font-size:14px;line-height:1.5}
 .activity-intro a{color:inherit;font-weight:700}
 
 .activity-intro[hidden]{display:none}
 
-.activity-booking-rules{font-size:13px;line-height:1.4}
+.activity-booking-rules{margin:6px 0 0;font-size:13px;line-height:1.4}
 
 #activity-timetable {
   min-width:0;
