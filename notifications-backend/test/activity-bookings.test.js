@@ -31,6 +31,21 @@ test("une plage ponctuelle s’ajoute à la semaine et ne se répète pas", () =
   assert.ok(validateBookingSettings({...settings,datedPeriods:[{date:"2026-02-29",start:"09:00",finish:"10:00"}]}).error);
 });
 
+test("un blocage à 14h30 retire les créneaux concernés pour la date choisie", () => {
+  for (const duration of [15,30]) {
+    const settings = {revision:0, duration, capacity:1, blockedDates:[],
+      periods:[{day:1,start:"14:00",finish:"16:00"}],
+      blockedPeriods:[{date:"2026-12-21", start:"14:30",finish:"15:00"}]};
+    const clean = validateBookingSettings(settings);
+    const available = slotsForDate(clean,"2026-12-21");
+    const configured = slotsForDate(clean,"2026-12-21",{includeBlocked:true});
+    assert.equal(configured.length-available.length,30/duration);
+    assert.ok(available.every(slot => slot.finish <= "14:30" || slot.start >= "15:00"));
+    assert.deepEqual(slotsForDate(clean,"2026-12-28"),configured);
+    assert.ok(validateBookingSettings({...settings,blockedPeriods:[{date:"2026-12-21",start:"15:00",finish:"14:30"}]}).error);
+  }
+});
+
 test("l’API bêta empêche les doubles prises, contrôle le cheval et applique la disponibilité de l’espace", async t => {
   const mf = new Miniflare({modules:true, script:'export default {fetch(){return new Response("ok")}}',
     d1Databases:{DB:"activity-test"}, compatibilityDate:"2026-07-14"});
@@ -149,4 +164,27 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
     const stored = await (await call(root+"/reservations","b")).json();
     assert.equal(stored.reservations[0].activity,"liberte");
   }
+
+  const winnerOfRound = competingActivities[0].status === 201 ? "a" : "b";
+  const updatedSettings = [];
+  for (const [endpoint, activity] of [[config,"longe"],[libertyConfig,"liberte"]]) {
+    const preview = await (await call(endpoint+"&date="+date,"admin-fixture")).json();
+    assert.ok(preview.slots.some(row => row.start === "17:00"));
+    const {settings:original} = await (await call(endpoint,"admin-fixture")).json();
+    const settings = {...original,blockedPeriods:[{date,start:"17:15",finish:"17:30"}]};
+    const response = await call(endpoint,"admin-fixture","PUT",settings);
+    assert.equal(response.status,200);
+    const {reservations,settings:saved} = await response.json();
+    assert.equal(reservations.some(row=>row.blocked),activity===(winnerOfRound==="a"?"longe":"liberte"));
+    updatedSettings.push(saved);
+    const previewWithBlock = await (await call(endpoint+"&date="+date,"admin-fixture")).json();
+    assert.deepEqual(previewWithBlock.slots,preview.slots);
+  }
+  assert.equal((await (await call(root+"/reservations",winnerOfRound)).json()).reservations[0].blocked,true);
+  assert.equal((await call(root+"/reservations","b","POST",{...item,activity:"liberte",start:"17:15",finish:"17:30",horseId:2})).status,409);
+  assert.equal((await call(root+"/reservations","a","POST",{...item,start:"17:00",finish:"17:30"})).status,409);
+  const {blockedPeriods:ignored,...bodyWithoutBlocks}=updatedSettings[0];
+  const savedAgain=await call(config,"admin-fixture","PUT",bodyWithoutBlocks);
+  assert.equal(savedAgain.status,200);
+  assert.deepEqual((await savedAgain.json()).settings.blockedPeriods,ignored);
 });
