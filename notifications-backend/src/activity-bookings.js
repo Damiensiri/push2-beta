@@ -20,20 +20,25 @@ export function validBookingDate(value) {
   return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value;
 }
 
+function weekday(date) {
+  return new Date(date + "T12:00:00Z").getUTCDay() || 7;
+}
+
 export function validateBookingSettings(input) {
-  const {revision, duration, capacity, periods, blockedDates} = input || {};
+  const {revision, duration, capacity, periods, datedPeriods = [], blockedDates} = input || {};
   if (!Number.isSafeInteger(revision) || revision < 0 ||
       !Number.isInteger(duration) || duration < 10 || duration > 180 ||
       !Number.isInteger(capacity) || capacity < 1 || capacity > 20 ||
-      !Array.isArray(periods) || periods.length > 56 ||
+      !Array.isArray(periods) || periods.length > 56 || !Array.isArray(datedPeriods) || datedPeriods.length > 200 ||
       !Array.isArray(blockedDates) || blockedDates.length > 200 || !blockedDates.every(validBookingDate)) {
     return {error: "Vérifiez la durée (10 à 180 min), le nombre de places (1 à 20) et les dates bloquées."};
   }
 
+  const validRange = (start, finish) => typeof start === "string" && typeof finish === "string" &&
+    TIME.test(start) && TIME.test(finish) && minute(finish) - minute(start) >= duration;
   const clean = [];
   for (const {day, start, finish} of periods.map(period => period || {})) {
-    if (!Number.isInteger(day) || day < 1 || day > 7 || !TIME.test(start) || !TIME.test(finish) ||
-        minute(finish) - minute(start) < duration) {
+    if (!Number.isInteger(day) || day < 1 || day > 7 || !validRange(start, finish)) {
       return {error: "Chaque plage doit pouvoir accueillir au moins un créneau complet."};
     }
     clean.push({day, start, finish});
@@ -42,14 +47,30 @@ export function validateBookingSettings(input) {
   if (clean.some((row, i) => row.day === clean[i - 1]?.day && row.start < clean[i - 1].finish)) {
     return {error: "Deux plages horaires se chevauchent sur la même journée."};
   }
-  return {revision, duration, capacity, periods: clean, blockedDates: [...new Set(blockedDates)].sort()};
+  const byDate = [];
+  for (const {date, start, finish} of datedPeriods.map(period => period || {})) {
+    if (!validBookingDate(date) || !validRange(start, finish)) {
+      return {error: "Vérifiez la date et la durée de chaque plage ponctuelle."};
+    }
+    byDate.push({date, start, finish});
+  }
+  byDate.sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+  for (const [i, period] of byDate.entries()) {
+    const previous = byDate[i - 1];
+    const day = weekday(period.date);
+    if ((previous?.date === period.date && overlaps(previous, period)) ||
+        clean.some(row => row.day === day && overlaps(row, period))) {
+      return {error: `Deux plages se chevauchent le ${period.date.split("-").reverse().join("/")}.`};
+    }
+  }
+  return {revision, duration, capacity, periods: clean, datedPeriods: byDate, blockedDates: [...new Set(blockedDates)].sort()};
 }
 
 export async function bookingSettings(db, activity, space) {
   const row = await db.prepare("SELECT settings_json,revision FROM activity_booking_settings WHERE activity=? AND space=?")
     .bind(activity, space).first();
-  return row ? {...JSON.parse(row.settings_json), revision: row.revision}
-    : {revision: 0, duration: 30, capacity: 1, periods: [], blockedDates: []};
+  return row ? {datedPeriods: [], ...JSON.parse(row.settings_json), revision: row.revision}
+    : {revision: 0, duration: 30, capacity: 1, periods: [], datedPeriods: [], blockedDates: []};
 }
 
 export async function saveBookingSettings(db, activity, space, {revision, ...settings}) {
@@ -67,9 +88,13 @@ function overlaps(a, b) {
 
 export function slotsForDate(settings, date) {
   if (settings.blockedDates.includes(date)) return [];
-  const day = new Date(date + "T12:00:00Z").getUTCDay() || 7;
+  const day = weekday(date);
+  const periods = [
+    ...settings.periods.filter(row => row.day === day),
+    ...(settings.datedPeriods || []).filter(row => row.date === date)
+  ].sort((a, b) => a.start.localeCompare(b.start));
   const slots = [];
-  for (const period of settings.periods.filter(row => row.day === day)) {
+  for (const period of periods) {
     for (let start = minute(period.start); start + settings.duration <= minute(period.finish); start += settings.duration) {
       slots.push({start: clock(start), finish: clock(start + settings.duration)});
     }
@@ -155,7 +180,11 @@ export async function handleActivityBookings(request, url, env, context) {
     if (!isAdmin(request, env)) return fail("Non autorisé", 401);
     if (!Object.hasOwn(BOOKABLE_ACTIVITIES, activity) || !Object.hasOwn(ACTIVITY_SPACES, space)) return fail("Espace ou activité invalide.", 400);
     if (method === "PUT") {
-      const input = validateBookingSettings(await readJson(request).catch(() => null));
+      const body = await readJson(request).catch(() => null);
+      if (body && typeof body === "object" && body.datedPeriods === undefined) {
+        body.datedPeriods = (await bookingSettings(env.DB, activity, space)).datedPeriods;
+      }
+      const input = validateBookingSettings(body);
       if (input.error) return reply(input, 400);
       if (!await saveBookingSettings(env.DB, activity, space, input)) return fail("Ce planning a changé. Rechargez la fiche avant de réessayer.", 409);
     } else if (method !== "GET") return fail("Méthode indisponible.", 405);

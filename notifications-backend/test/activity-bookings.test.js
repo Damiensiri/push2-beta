@@ -19,6 +19,18 @@ test("le planning crée seulement des créneaux complets, exclut les dates bloqu
   assert.ok(validateBookingSettings({...settings,blockedDates:["2027-02-29"]}).error);
 });
 
+test("une plage ponctuelle s’ajoute à la semaine et ne se répète pas", () => {
+  const settings = {revision:0, duration:30, capacity:1, blockedDates:[],
+    periods:[{day:1,start:"08:00",finish:"08:30"}],
+    datedPeriods:[{date:"2026-12-21",start:"09:00",finish:"10:00"}]};
+  const clean = validateBookingSettings(settings);
+  assert.deepEqual(slotsForDate(clean,"2026-12-21").map(row => row.start),["08:00","09:00","09:30"]);
+  assert.deepEqual(slotsForDate(clean,"2026-12-28").map(row => row.start),["08:00"]);
+  assert.deepEqual(slotsForDate({...clean,blockedDates:["2026-12-21"]},"2026-12-21"),[]);
+  assert.ok(validateBookingSettings({...settings,datedPeriods:[{date:"2026-12-21",start:"08:00",finish:"09:00"}]}).error);
+  assert.ok(validateBookingSettings({...settings,datedPeriods:[{date:"2026-02-29",start:"09:00",finish:"10:00"}]}).error);
+});
+
 test("l’API bêta empêche les doubles prises, contrôle le cheval et applique la disponibilité de l’espace", async t => {
   const mf = new Miniflare({modules:true, script:'export default {fetch(){return new Response("ok")}}',
     d1Databases:{DB:"activity-test"}, compatibilityDate:"2026-07-14"});
@@ -100,4 +112,14 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const remaining = (await (await call(calendar,winner)).json()).spaces;
   assert.ok(!remaining.some(entry=>entry.space==="carriere"));
   assert.ok(!remaining.some(entry=>entry.dates.includes(date)));
+  const datedOnly = {...settings,revision:3,periods:[],datedPeriods:[{date,start:"17:00",finish:"18:00"}]};
+  const updated = await call(config,"admin-fixture","PUT",datedOnly);
+  assert.equal(updated.status,200);
+  assert.deepEqual((await updated.json()).settings.datedPeriods,datedOnly.datedPeriods);
+  assert.deepEqual((await (await call(calendar,winner)).json()).spaces,[{space:"manege",dates:[date]}]);
+  assert.deepEqual((await (await call(query,winner)).json()).slots.map(row=>row.start),["17:00","17:30"]);
+  const {datedPeriods, ...legacyBody} = datedOnly;
+  const legacySave = await call(config,"admin-fixture","PUT",{...legacyBody,revision:4});
+  assert.equal(legacySave.status,200);
+  assert.deepEqual((await legacySave.json()).settings.datedPeriods,datedPeriods);
 });
