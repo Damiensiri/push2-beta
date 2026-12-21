@@ -25,18 +25,16 @@ function weekday(date) {
 }
 
 export function validateBookingSettings(input) {
-  const {revision, duration, capacity, periods, datedPeriods = [], blockedDates, blockedPeriods = []} = input || {};
+  const {revision, duration, capacity, periods, datedPeriods = []} = input || {};
   if (!Number.isSafeInteger(revision) || revision < 0 ||
       !Number.isInteger(duration) || duration < 10 || duration > 180 ||
       !Number.isInteger(capacity) || capacity < 1 || capacity > 20 ||
-      !Array.isArray(periods) || periods.length > 56 || !Array.isArray(datedPeriods) || datedPeriods.length > 200 ||
-      !Array.isArray(blockedDates) || blockedDates.length > 200 || !blockedDates.every(validBookingDate) ||
-      !Array.isArray(blockedPeriods) || blockedPeriods.length > 200) {
-    return {error: "Vérifiez la durée (10 à 180 min), le nombre de places (1 à 20) et les dates bloquées."};
+      !Array.isArray(periods) || periods.length > 56 || !Array.isArray(datedPeriods) || datedPeriods.length > 200) {
+    return {error: "Vérifiez la durée (10 à 180 min), le nombre de places (1 à 20) et les plages."};
   }
 
-  const validRange = (start, finish, minimum = duration) => typeof start === "string" && typeof finish === "string" &&
-    TIME.test(start) && TIME.test(finish) && minute(finish) - minute(start) >= minimum;
+  const validRange = (start, finish) => typeof start === "string" && typeof finish === "string" &&
+    TIME.test(start) && TIME.test(finish) && minute(finish) - minute(start) >= duration;
   const clean = [];
   for (const {day, start, finish} of periods.map(period => period || {})) {
     if (!Number.isInteger(day) || day < 1 || day > 7 || !validRange(start, finish)) {
@@ -64,22 +62,15 @@ export function validateBookingSettings(input) {
       return {error: `Deux plages se chevauchent le ${period.date.split("-").reverse().join("/")}.`};
     }
   }
-  const blocks = new Map();
-  for (const {date, start, finish} of blockedPeriods.map(period => period || {})) {
-    if (!validBookingDate(date) || !validRange(start, finish, 1)) {
-      return {error: "Chaque plage bloquée doit avoir une date et une heure de fin après son début."};
-    }
-    blocks.set(date + start + finish, {date, start, finish});
-  }
-  return {revision, duration, capacity, periods: clean, datedPeriods: byDate, blockedDates: [...new Set(blockedDates)].sort(),
-    blockedPeriods: [...blocks.values()].sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start))};
+  return {revision, duration, capacity, periods: clean, datedPeriods: byDate};
 }
 
 export async function bookingSettings(db, activity, space) {
   const row = await db.prepare("SELECT settings_json,revision FROM activity_booking_settings WHERE activity=? AND space=?")
     .bind(activity, space).first();
-  return row ? {datedPeriods: [], blockedPeriods: [], ...JSON.parse(row.settings_json), revision: row.revision}
-    : {revision: 0, duration: BOOKABLE_ACTIVITIES[activity], capacity: 1, periods: [], datedPeriods: [], blockedDates: [], blockedPeriods: []};
+  if (!row) return {revision: 0, duration: BOOKABLE_ACTIVITIES[activity], capacity: 1, periods: [], datedPeriods: []};
+  const {duration, capacity, periods, datedPeriods = []} = JSON.parse(row.settings_json);
+  return {duration, capacity, periods, datedPeriods, revision: row.revision};
 }
 
 export async function saveBookingSettings(db, activity, space, {revision, ...settings}) {
@@ -95,10 +86,8 @@ function overlaps(a, b) {
   return a.start < b.finish && b.start < a.finish;
 }
 
-export function slotsForDate(settings, date, {includeBlocked = false} = {}) {
-  if (!includeBlocked && settings.blockedDates.includes(date)) return [];
+export function slotsForDate(settings, date) {
   const day = weekday(date);
-  const blocks = includeBlocked ? [] : (settings.blockedPeriods || []).filter(block => block.date === date);
   const periods = [
     ...settings.periods.filter(row => row.day === day),
     ...(settings.datedPeriods || []).filter(row => row.date === date)
@@ -106,8 +95,7 @@ export function slotsForDate(settings, date, {includeBlocked = false} = {}) {
   const slots = [];
   for (const period of periods) {
     for (let start = minute(period.start); start + settings.duration <= minute(period.finish); start += settings.duration) {
-      const slot = {start: clock(start), finish: clock(start + settings.duration)};
-      if (!blocks.some(block => overlaps(block, slot))) slots.push(slot);
+      slots.push({start: clock(start), finish: clock(start + settings.duration)});
     }
   }
   return slots;
@@ -116,16 +104,8 @@ export function slotsForDate(settings, date, {includeBlocked = false} = {}) {
 const BOOKING_SELECT = `SELECT b.id,b.activity,b.space,b.date,b.start,b.finish,b.horse_id AS horseId,h.name AS horse
   FROM activity_bookings b JOIN planning_horses h ON h.id=b.horse_id`;
 
-function isBookingBlocked(booking, settings) {
-  return Boolean(settings?.blockedDates?.includes(booking.date) ||
-    settings?.blockedPeriods?.some(block => block.date === booking.date && overlaps(block, booking)));
-}
-
 export function listActivityBookings(db, viewerId, date) {
-  return db.prepare(`SELECT bookings.*,s.settings_json FROM (${BOOKING_SELECT}
-    WHERE b.user_id=? AND b.date>=?) bookings
-    LEFT JOIN activity_booking_settings s ON s.activity=bookings.activity AND s.space=bookings.space
-    ORDER BY bookings.date,bookings.start,bookings.id`)
+  return db.prepare(`${BOOKING_SELECT} WHERE b.user_id=? AND b.date>=? ORDER BY b.date,b.start,b.id`)
     .bind(viewerId, date).all();
 }
 
@@ -201,15 +181,22 @@ export async function handleActivityBookings(request, url, env, context) {
     const preview = searchParams.get("date");
     if (method === "GET" && preview !== null) {
       if (!validBookingDate(preview)) return fail("Date invalide.", 400);
-      const settings = await bookingSettings(env.DB, activity, space);
-      return reply({slots: slotsForDate(settings, preview, {includeBlocked: true})});
+      const [settings, reservations] = await Promise.all([
+        bookingSettings(env.DB, activity, space),
+        env.DB.prepare("SELECT activity,start,finish FROM activity_bookings WHERE space=? AND date=?")
+          .bind(space, preview).all()
+      ]);
+      const slots = slotsForDate(settings, preview).map(slot => {
+        const overlapping = reservations.results.filter(row => overlaps(row, slot));
+        return {...slot, bookings: overlapping.filter(row => row.activity === activity).length,
+          otherActivity: overlapping.some(row => row.activity !== activity)};
+      });
+      return reply({slots});
     }
     if (method === "PUT") {
       const body = await readJson(request).catch(() => null);
-      if (body && typeof body === "object" && (body.datedPeriods === undefined || body.blockedPeriods === undefined)) {
-        const previous = await bookingSettings(env.DB, activity, space);
-        if (body.datedPeriods === undefined) body.datedPeriods = previous.datedPeriods;
-        if (body.blockedPeriods === undefined) body.blockedPeriods = previous.blockedPeriods;
+      if (body && typeof body === "object" && body.datedPeriods === undefined) {
+        body.datedPeriods = (await bookingSettings(env.DB, activity, space)).datedPeriods;
       }
       const input = validateBookingSettings(body);
       if (input.error) return reply(input, 400);
@@ -220,8 +207,7 @@ export async function handleActivityBookings(request, url, env, context) {
       bookingSettings(env.DB, activity, space),
       listSpaceActivityBookings(env.DB, activity, space, now.date)
     ]);
-    return reply({settings, reservations: reservations.results.filter(row => row.date > now.date || row.finish > now.time)
-      .map(row => ({...row, blocked: isBookingBlocked(row, settings)}))});
+    return reply({settings, reservations: reservations.results.filter(row => row.date > now.date || row.finish > now.time)});
   }
 
   const viewer = await authenticatedUser(request, env);
@@ -235,11 +221,7 @@ export async function handleActivityBookings(request, url, env, context) {
   if (bookings && method === "GET") {
     const data = await listActivityBookings(env.DB, viewer.id, now.date);
     const reservations = data.results.filter(row => row.date > now.date || row.finish > now.time);
-    return reply({reservations: reservations.map(({settings_json, ...row}) => ({
-      ...row,
-      blocked: isBookingBlocked(row, JSON.parse(settings_json || "null")),
-      canCancel: row.date > now.date || row.start > now.time
-    }))});
+    return reply({reservations: reservations.map(row => ({...row, canCancel: row.date > now.date || row.start > now.time}))});
   }
 
   if (calendar && method === "GET") {

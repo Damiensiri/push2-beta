@@ -6,43 +6,36 @@ import worker, {addIsoDays,parisNow} from "../src/worker.js";
 import {reservationWeekStart} from "../src/work-reservations.js";
 import {validateBookingSettings,slotsForDate} from "../src/activity-bookings.js";
 
-test("le planning crée seulement des créneaux complets, exclut les dates bloquées et refuse les chevauchements", () => {
+test("le planning crée seulement des créneaux complets et refuse les chevauchements", () => {
   const settings = {revision:0, duration:30, capacity:1, periods:[
     {day:1,start:"08:00",finish:"09:10"},{day:1,start:"10:00",finish:"10:30"}
-  ], blockedDates:["2026-12-28"]};
+  ]};
   assert.deepEqual(slotsForDate(validateBookingSettings(settings),"2026-12-21"),[
     {start:"08:00",finish:"08:30"},{start:"08:30",finish:"09:00"},{start:"10:00",finish:"10:30"}
   ]);
-  assert.deepEqual(slotsForDate(settings,"2026-12-28"),[]);
   assert.deepEqual(slotsForDate(settings,"2026-12-22"),[]);
   assert.ok(validateBookingSettings({...settings,periods:[...settings.periods,{day:1,start:"08:30",finish:"09:30"}]}).error);
-  assert.ok(validateBookingSettings({...settings,blockedDates:["2027-02-29"]}).error);
 });
 
 test("une plage ponctuelle s’ajoute à la semaine et ne se répète pas", () => {
-  const settings = {revision:0, duration:30, capacity:1, blockedDates:[],
+  const settings = {revision:0, duration:30, capacity:1,
     periods:[{day:1,start:"08:00",finish:"08:30"}],
     datedPeriods:[{date:"2026-12-21",start:"09:00",finish:"10:00"}]};
   const clean = validateBookingSettings(settings);
   assert.deepEqual(slotsForDate(clean,"2026-12-21").map(row => row.start),["08:00","09:00","09:30"]);
   assert.deepEqual(slotsForDate(clean,"2026-12-28").map(row => row.start),["08:00"]);
-  assert.deepEqual(slotsForDate({...clean,blockedDates:["2026-12-21"]},"2026-12-21"),[]);
   assert.ok(validateBookingSettings({...settings,datedPeriods:[{date:"2026-12-21",start:"08:00",finish:"09:00"}]}).error);
   assert.ok(validateBookingSettings({...settings,datedPeriods:[{date:"2026-02-29",start:"09:00",finish:"10:00"}]}).error);
 });
 
-test("un blocage à 14h30 retire les créneaux concernés pour la date choisie", () => {
+test("deux plages programmées laissent 14h30–15h00 sans créneau", () => {
   for (const duration of [15,30]) {
-    const settings = {revision:0, duration, capacity:1, blockedDates:[],
-      periods:[{day:1,start:"14:00",finish:"16:00"}],
-      blockedPeriods:[{date:"2026-12-21", start:"14:30",finish:"15:00"}]};
-    const clean = validateBookingSettings(settings);
-    const available = slotsForDate(clean,"2026-12-21");
-    const configured = slotsForDate(clean,"2026-12-21",{includeBlocked:true});
-    assert.equal(configured.length-available.length,30/duration);
-    assert.ok(available.every(slot => slot.finish <= "14:30" || slot.start >= "15:00"));
-    assert.deepEqual(slotsForDate(clean,"2026-12-28"),configured);
-    assert.ok(validateBookingSettings({...settings,blockedPeriods:[{date:"2026-12-21",start:"15:00",finish:"14:30"}]}).error);
+    const settings = {revision:0, duration, capacity:1, periods:[
+      {day:1,start:"14:00",finish:"14:30"}, {day:1,start:"15:00",finish:"16:00"}
+    ]};
+    const slots = slotsForDate(validateBookingSettings(settings),"2026-12-21");
+    assert.equal(slots.length,90/duration);
+    assert.ok(slots.every(slot => slot.finish <= "14:30" || slot.start >= "15:00"));
   }
 });
 
@@ -76,7 +69,7 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const call = (path, key, method = "GET", data, bindings = env) => worker.fetch(new Request("https://fixture.invalid"+path,{
     method, headers: {authorization:"Bearer "+key, "content-type":"application/json"}, ...(data ? {body:JSON.stringify(data)} : {})
   }),bindings,{waitUntil(){}});
-  const settings = {revision:0, duration:30, capacity:1, periods:[{day,start:"08:00",finish:"10:00"}], blockedDates:[]};
+  const settings = {revision:0, duration:30, capacity:1, periods:[{day,start:"08:00",finish:"10:00"}]};
   const item = {activity:"longe",space:"manege",date,start:"08:00",finish:"08:30",horseId:1};
 
   assert.equal((await call(config,"a","PUT",settings)).status,401);
@@ -122,7 +115,7 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.equal(dayData.slots.at(-1).state,"available");
   const calendar = root+"/calendar";
   assert.ok((await (await call(calendar,winner)).json()).spaces[0].dates.includes(date));
-  assert.equal((await call(config,"admin-fixture","PUT",{...settings,revision:2,periods:[afternoon],blockedDates:[date]})).status,200);
+  assert.equal((await call(config,"admin-fixture","PUT",{...settings,revision:2,periods:[]})).status,200);
   assert.deepEqual((await (await call(query,winner)).json()).slots,[]);
   const remaining = (await (await call(calendar,winner)).json()).spaces;
   assert.ok(!remaining.some(entry=>entry.space==="carriere"));
@@ -165,26 +158,11 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
     assert.equal(stored.reservations[0].activity,"liberte");
   }
 
-  const winnerOfRound = competingActivities[0].status === 201 ? "a" : "b";
-  const updatedSettings = [];
-  for (const [endpoint, activity] of [[config,"longe"],[libertyConfig,"liberte"]]) {
-    const preview = await (await call(endpoint+"&date="+date,"admin-fixture")).json();
-    assert.ok(preview.slots.some(row => row.start === "17:00"));
-    const {settings:original} = await (await call(endpoint,"admin-fixture")).json();
-    const settings = {...original,blockedPeriods:[{date,start:"17:15",finish:"17:30"}]};
-    const response = await call(endpoint,"admin-fixture","PUT",settings);
-    assert.equal(response.status,200);
-    const {reservations,settings:saved} = await response.json();
-    assert.equal(reservations.some(row=>row.blocked),activity===(winnerOfRound==="a"?"longe":"liberte"));
-    updatedSettings.push(saved);
-    const previewWithBlock = await (await call(endpoint+"&date="+date,"admin-fixture")).json();
-    assert.deepEqual(previewWithBlock.slots,preview.slots);
-  }
-  assert.equal((await (await call(root+"/reservations",winnerOfRound)).json()).reservations[0].blocked,true);
-  assert.equal((await call(root+"/reservations","b","POST",{...item,activity:"liberte",start:"17:15",finish:"17:30",horseId:2})).status,409);
-  assert.equal((await call(root+"/reservations","a","POST",{...item,start:"17:00",finish:"17:30"})).status,409);
-  const {blockedPeriods:ignored,...bodyWithoutBlocks}=updatedSettings[0];
-  const savedAgain=await call(config,"admin-fixture","PUT",bodyWithoutBlocks);
-  assert.equal(savedAgain.status,200);
-  assert.deepEqual((await savedAgain.json()).settings.blockedPeriods,ignored);
+  const longePreview = await (await call(config+"&date="+date,"admin-fixture")).json();
+  const libertyPreview = await (await call(libertyConfig+"&date="+date,"admin-fixture")).json();
+  const longeWon = competingActivities[0].status === 201;
+  assert.equal(longePreview.slots[0].bookings,longeWon ? 1 : 0);
+  assert.equal(longePreview.slots[0].otherActivity,!longeWon);
+  assert.equal(libertyPreview.slots[1].bookings,longeWon ? 0 : 1);
+  assert.equal(libertyPreview.slots[1].otherActivity,longeWon);
 });
