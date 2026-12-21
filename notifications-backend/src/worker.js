@@ -1,3 +1,4 @@
+import {handleActivityBookings} from "./activity-bookings.js";
 import {isWorkReservationSpace,reservationWeekStart,validateWorkReservations,loadWorkReservationWeek,saveWorkReservationWeek,loadPublicWorkReservations,applyActiveWorkReservation} from "./work-reservations.js";
 import {handleHorseHealth,processHorseReminders,resolveHealthMail} from './horse-health.js';
 import {validateBookingHorses,bookingHorseInsert,bookingHorseOptions,bookingHorsesJson,paddockLabelSql} from './paddock-horses.js';
@@ -32,6 +33,12 @@ export default{
     const diagnostics=createRequestDiagnostics(request,url);
     if(diagnostics.enabled)env={...env,DB:instrumentD1(env.DB,diagnostics)};
     try{
+      if(env.ENVIRONMENT==="beta"){
+        const activityResponse=await handleActivityBookings(request,url,env,{
+          json,cors,readJson,isAdmin,authenticatedUser,parisNow,addIsoDays,allowsSlot:loadActivitySlotRules
+        });
+        if(activityResponse)return activityResponse;
+      }
       if(url.pathname==='/api/horse-mail/resolve'&&request.method==='POST'){
         const input=await readJson(request),row=await resolveHealthMail(env,Number(input?.id),input?.token);
         if(!row)return json({error:'Rappel non disponible'},404,cors);
@@ -2170,6 +2177,29 @@ async function loadPublicStatuses(env,date=new Date(),dateOverride=""){
     alerte:alert?.message||"",horaire_special:"",horaire_affiche:"",urgent:alert?.urgent||"non"
   });
   return rows;
+}
+
+async function loadActivitySlotRules(env,slug,activity,date){
+  const [base,schedules,activities,week]=await Promise.all([
+    env.DB.prepare("SELECT * FROM spaces WHERE slug=?").bind(slug).first(),
+    loadEffectiveSpaceSchedulesUncached(env,date),
+    loadEffectiveActivityOptions(env,date),
+    env.DB.prepare("SELECT published_json FROM work_reservation_weeks WHERE week_start=?").bind(reservationWeekStart(date)).first()
+  ]);
+  const schedule=schedules.find(row=>row.space_slug===slug&&Number(row.day)===dayNumberFromIsoDate(date));
+  if(!base||!isOpenSchedule(schedule))return ()=>false;
+  const space={...base,...spaceProgramFields(schedule,base)};
+  const reservations=JSON.parse(week?.published_json||"[]").filter(row=>row.space===slug&&row.date===date);
+  const automatic=activities[slug]?.[activity];
+  return ({start,finish})=>{
+    if(reservations.some(row=>row.start<finish&&row.finish>start))return false;
+    for(let time=timeToMinutes(start);time<timeToMinutes(finish);time++){
+      if(calculateStatus(space.manual_status,schedule,time)!=="ouvert")return false;
+      const enabled=space[activity]==="auto"?effectiveActivityValue(automatic,time):space[activity];
+      if(enabled!=="oui")return false;
+    }
+    return true;
+  };
 }
 
 function publicSpace(space,schedule,minutes,nextOpening=null,activity=null){

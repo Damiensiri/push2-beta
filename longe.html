@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="fr" class="safe-area-root">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+
+<style id="app-critical-paint">html{background:#287fbd;color-scheme:light dark;}body{margin:0;background:#287fbd;color:rgba(255,255,255,.92);}</style>
+<title>Planning de longe</title>
+<meta name="theme-color" content="#287fbd">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700&display=swap" rel="stylesheet">
+
+<script src="assets/js/app-config.js?v=20261117-cours-airy1"></script>
+<script src="assets/js/app-layout.js?v=20261212-choix-notifications-beta1"></script>
+
+<link rel="stylesheet" href="assets/css/app.css?v=20261117-cours-airy1">
+<link rel="stylesheet" href="assets/css/themes/summer.css?v=20261117-cours-airy1">
+<link rel="stylesheet" href="assets/css/themes/autumn.css?v=20261117-cours-airy1">
+<link rel="stylesheet" href="assets/css/themes/christmas.css?v=20261117-cours-airy1">
+<link rel="stylesheet" href="assets/css/themes/winter.css?v=20261117-cours-airy1">
+<link rel="stylesheet" href="assets/css/themes/spring.css?v=20261117-cours-airy1">
+<link rel="stylesheet" href="assets/css/pages/activity-bookings.css?v=20261221-longe-beta1">
+</head>
+<body class="app-page activity-page">
+<div class="ambient-stage" aria-hidden="true"></div>
+<main class="page">
+  <header class="plan-header">
+    <a id="backBtn" href="index.html" aria-label="Retour à l’accueil"><img src="image/back.svg" alt=""></a>
+    <h1>Planning de longe</h1>
+  </header>
+  <div class="activity-content" id="activity-planner">
+    <fieldset id="activity-filters" class="activity-panel">
+      <legend>Choisir un jour et un espace</legend>
+      <label>Espace
+        <select id="activity-space"><option value="carriere">Carrière</option><option value="manege">Manège</option></select>
+      </label>
+      <label>Date
+        <input id="activity-date" type="date" required>
+      </label>
+      <label>Cheval
+        <select id="activity-horse"><option value="">Choisir un cheval</option></select>
+      </label>
+    </fieldset>
+    <p id="activity-status" role="status"></p>
+    <div id="activity-slots" aria-label="Créneaux"></div>
+    <a class="activity-link" href="mesreservations.html#mes-activites">Mes réservations</a>
+  </div>
+</main>
+<script type="module" src="assets/js/pages/activity-bookings.js?v=20261221-longe-beta1"></script>
+</body>
+</html>

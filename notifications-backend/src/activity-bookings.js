@@ -1,0 +1,212 @@
+import {bookingHorseOptions} from "./paddock-horses.js";
+
+export const BOOKABLE_ACTIVITIES = {longe: "Longe"};
+export const ACTIVITY_SPACES = {carriere: "Carrière", manege: "Manège"};
+const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+export const BOOKING_DAYS = 28;
+
+function minute(time) {
+  const [hours, minutes] = time.split(":").map(Number);
+  return hours * 60 + minutes;
+}
+
+function clock(value) {
+  return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
+}
+
+export function validBookingDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + "T12:00:00Z");
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value;
+}
+
+export function validateBookingSettings(input) {
+  const {revision, duration, capacity, periods, blockedDates} = input || {};
+  if (!Number.isSafeInteger(revision) || revision < 0 ||
+      !Number.isInteger(duration) || duration < 10 || duration > 180 ||
+      !Number.isInteger(capacity) || capacity < 1 || capacity > 20 ||
+      !Array.isArray(periods) || periods.length > 56 ||
+      !Array.isArray(blockedDates) || blockedDates.length > 200 || !blockedDates.every(validBookingDate)) {
+    return {error: "Vérifiez la durée (10 à 180 min), le nombre de places (1 à 20) et les dates bloquées."};
+  }
+
+  const clean = [];
+  for (const {day, start, finish} of periods.map(period => period || {})) {
+    if (!Number.isInteger(day) || day < 1 || day > 7 || !TIME.test(start) || !TIME.test(finish) ||
+        minute(finish) - minute(start) < duration) {
+      return {error: "Chaque plage doit pouvoir accueillir au moins un créneau complet."};
+    }
+    clean.push({day, start, finish});
+  }
+  clean.sort((a, b) => a.day - b.day || a.start.localeCompare(b.start));
+  if (clean.some((row, i) => row.day === clean[i - 1]?.day && row.start < clean[i - 1].finish)) {
+    return {error: "Deux plages horaires se chevauchent sur la même journée."};
+  }
+  return {revision, duration, capacity, periods: clean, blockedDates: [...new Set(blockedDates)].sort()};
+}
+
+export async function bookingSettings(db, activity, space) {
+  const row = await db.prepare("SELECT settings_json,revision FROM activity_booking_settings WHERE activity=? AND space=?")
+    .bind(activity, space).first();
+  return row ? {...JSON.parse(row.settings_json), revision: row.revision}
+    : {revision: 0, duration: 30, capacity: 1, periods: [], blockedDates: []};
+}
+
+export async function saveBookingSettings(db, activity, space, {revision, ...settings}) {
+  const value = JSON.stringify(settings);
+  return revision === 0
+    ? db.prepare(`INSERT INTO activity_booking_settings(activity,space,settings_json)
+        VALUES(?,?,?) ON CONFLICT(activity,space) DO NOTHING RETURNING revision`).bind(activity, space, value).first()
+    : db.prepare(`UPDATE activity_booking_settings SET settings_json=?,revision=revision+1
+        WHERE activity=? AND space=? AND revision=? RETURNING revision`).bind(value, activity, space, revision).first();
+}
+
+function overlaps(a, b) {
+  return a.start < b.finish && b.start < a.finish;
+}
+
+export function slotsForDate(settings, date) {
+  if (settings.blockedDates.includes(date)) return [];
+  const day = new Date(date + "T12:00:00Z").getUTCDay() || 7;
+  const slots = [];
+  for (const period of settings.periods.filter(row => row.day === day)) {
+    for (let start = minute(period.start); start + settings.duration <= minute(period.finish); start += settings.duration) {
+      slots.push({start: clock(start), finish: clock(start + settings.duration)});
+    }
+  }
+  return slots;
+}
+
+const BOOKING_SELECT = `SELECT b.id,b.activity,b.space,b.date,b.start,b.finish,b.horse_id AS horseId,h.name AS horse
+  FROM activity_bookings b JOIN planning_horses h ON h.id=b.horse_id`;
+
+export function listActivityBookings(db, viewerId, date) {
+  return db.prepare(`${BOOKING_SELECT} WHERE b.user_id=? AND b.date>=? ORDER BY b.date,b.start,b.id`)
+    .bind(viewerId, date).all();
+}
+
+export function listSpaceActivityBookings(db, activity, space, date) {
+  return db.prepare(`${BOOKING_SELECT} WHERE b.activity=? AND b.space=? AND b.date>=? ORDER BY b.date,b.start,b.id`)
+    .bind(activity, space, date).all();
+}
+
+export async function activityDay(env, activity, space, date, now, viewerId, allowsSlot) {
+  const [settings, booked, canUseSpace] = await Promise.all([
+    bookingSettings(env.DB, activity, space),
+    env.DB.prepare("SELECT activity,start,finish,user_id FROM activity_bookings WHERE space=? AND date=?")
+      .bind(space, date).all(),
+    allowsSlot(env, space, activity, date)
+  ]);
+  const slots = slotsForDate(settings, date).map(slot => {
+    const sameActivity = booked.results.filter(row => row.activity === activity && overlaps(row, slot));
+    const requested = sameActivity.filter(row => row.user_id === viewerId && row.start === slot.start && row.finish === slot.finish).length;
+    const available = date > now.date || slot.start > now.time;
+    const remaining = Math.max(0, settings.capacity - sameActivity.length);
+    const incompatible = booked.results.some(row => row.activity !== activity && overlaps(row, slot));
+    return {...slot, remaining, requested, state: !available ? "past" :
+      !canUseSpace(slot) || incompatible ? "unavailable" : remaining ? "available" : "full"};
+  });
+  return {slots, revision: settings.revision, capacity: settings.capacity};
+}
+
+export function activityHorses(env, userId) {
+  return bookingHorseOptions(env, userId);
+}
+
+export async function insertActivityBooking(db, {activity, space, date, start, finish, userId, horseId, now, revision, capacity}) {
+  // D1 serializes these writes. Capacity, horse availability and the configuration revision
+  // are checked in the same statement that takes the place.
+  return db.prepare(`INSERT INTO activity_bookings(activity,space,date,start,finish,user_id,horse_id,created_at)
+    SELECT ?1,?2,?3,?4,?5,?6,?7,?8
+    WHERE EXISTS(SELECT 1 FROM activity_booking_settings WHERE activity=?1 AND space=?2 AND revision=?9)
+      AND EXISTS(SELECT 1 FROM horse_owners o JOIN planning_horses h ON h.id=o.horse_id
+        WHERE o.user_id=?6 AND o.horse_id=?7 AND h.status='active')
+      AND NOT EXISTS(SELECT 1 FROM activity_bookings b WHERE b.date=?3 AND b.start<?5 AND b.finish>?4
+        AND (b.horse_id=?7 OR (b.space=?2 AND b.activity<>?1)))
+      AND (SELECT COUNT(*) FROM activity_bookings b WHERE b.activity=?1 AND b.space=?2
+        AND b.date=?3 AND b.start<?5 AND b.finish>?4) < ?10
+    RETURNING id`).bind(activity, space, date, start, finish, userId, horseId, now, revision, capacity).first();
+}
+
+export function cancelActivityBooking(db, id, viewerId, now) {
+  return db.prepare(`DELETE FROM activity_bookings WHERE id=? AND user_id=?
+    AND (date>? OR (date=? AND start>?)) RETURNING id`).bind(id, viewerId, now.date, now.date, now.time).first();
+}
+
+export async function handleActivityBookings(request, url, env, context) {
+  const {pathname, searchParams} = url;
+  const {method} = request;
+  const admin = pathname === "/api/admin/activity-bookings";
+  const config = pathname === "/api/activity-bookings";
+  const bookings = pathname === "/api/activity-bookings/reservations";
+  const cancellation = pathname.match(/^\/api\/activity-bookings\/reservations\/(\d+)$/);
+  if (!admin && !config && !bookings && !cancellation) return null;
+
+  const {json, cors, readJson, isAdmin, authenticatedUser, parisNow, addIsoDays, allowsSlot} = context;
+  const reply = (data, status = 200) => json(data, status, cors);
+  const fail = (error, status) => reply({error}, status);
+  const now = parisNow();
+  const lastDate = addIsoDays(now.date, BOOKING_DAYS - 1);
+  const activity = searchParams.get("activity") || "longe";
+  const space = searchParams.get("space");
+
+  if (admin) {
+    if (!isAdmin(request, env)) return fail("Non autorisé", 401);
+    if (!Object.hasOwn(BOOKABLE_ACTIVITIES, activity) || !Object.hasOwn(ACTIVITY_SPACES, space)) return fail("Espace ou activité invalide.", 400);
+    if (method === "PUT") {
+      const input = validateBookingSettings(await readJson(request).catch(() => null));
+      if (input.error) return reply(input, 400);
+      if (!await saveBookingSettings(env.DB, activity, space, input)) return fail("Ce planning a changé. Rechargez la fiche avant de réessayer.", 409);
+    } else if (method !== "GET") return fail("Méthode indisponible.", 405);
+
+    const [settings, reservations] = await Promise.all([
+      bookingSettings(env.DB, activity, space),
+      listSpaceActivityBookings(env.DB, activity, space, now.date)
+    ]);
+    return reply({settings, reservations: reservations.results.filter(row => row.date > now.date || row.finish > now.time)});
+  }
+
+  const viewer = await authenticatedUser(request, env);
+  if (!viewer) return fail("Non autorisé", 401);
+
+  if (cancellation && method === "DELETE") {
+    const deleted = await cancelActivityBooking(env.DB, Number(cancellation[1]), viewer.id, now);
+    return deleted ? reply({deleted: true}) : fail("Cette réservation est introuvable ou a déjà commencé.", 404);
+  }
+
+  if (bookings && method === "GET") {
+    const data = await listActivityBookings(env.DB, viewer.id, now.date);
+    const reservations = data.results.filter(row => row.date > now.date || row.finish > now.time);
+    return reply({reservations: reservations.map(row => ({...row, canCancel: row.date > now.date || row.start > now.time}))});
+  }
+
+  if (config && method === "GET") {
+    const date = searchParams.get("date") || now.date;
+    const allowed = Object.hasOwn(BOOKABLE_ACTIVITIES, activity) && Object.hasOwn(ACTIVITY_SPACES, space);
+    if (!allowed || !validBookingDate(date) || date < now.date || date > lastDate) return fail("Espace ou date invalide.", 400);
+    const [day, horses] = await Promise.all([
+      activityDay(env, activity, space, date, now, viewer.id, allowsSlot),
+      activityHorses(env, viewer.id)
+    ]);
+    return reply({date, today: now.date, lastDate, slots: day.slots, horses});
+  }
+
+  if (bookings && method === "POST") {
+    const {activity, space, date, start, finish, horseId} = await readJson(request).catch(() => null) || {};
+    const allowed = Object.hasOwn(BOOKABLE_ACTIVITIES, activity) && Object.hasOwn(ACTIVITY_SPACES, space);
+    if (!allowed || !validBookingDate(date) || date < now.date || date > lastDate ||
+        !TIME.test(start) || !TIME.test(finish) || !Number.isSafeInteger(horseId) || horseId < 1) {
+      return fail("Choisissez un créneau et un cheval valides.", 400);
+    }
+    const day = await activityDay(env, activity, space, date, now, viewer.id, allowsSlot);
+    if (!day.slots.some(slot => slot.start === start && slot.finish === finish && slot.state === "available")) {
+      return fail("Ce créneau n’est plus disponible.", 409);
+    }
+    const booking = await insertActivityBooking(env.DB, {activity, space, date, start, finish, userId: viewer.id,
+      horseId, now: now.iso, revision: day.revision, capacity: day.capacity});
+    return booking ? reply({id: booking.id}, 201)
+      : fail("La place a été prise, le planning a changé ou ce cheval ne peut pas être réservé.", 409);
+  }
+
+  return fail("Méthode indisponible.", 405);
+}

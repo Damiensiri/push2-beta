@@ -22,6 +22,7 @@
 <link rel="stylesheet" href="assets/css/themes/spring.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/pages/mesreservations.css?v=20261117-cours-airy1">
 <script src="assets/js/paddock-horses.js?v=20261117-cours-airy1"></script>
+<link rel="stylesheet" href="assets/css/pages/activity-bookings.css?v=20261221-longe-beta1">
 </head>
 
 <body class="app-page mesreservations-page">
@@ -40,6 +41,13 @@
 <div class="container">
 
 <div id="paddockCard"></div>
+
+<section id="mes-activites" aria-labelledby="activity-bookings-title" hidden>
+  <h2 class="section-title" id="activity-bookings-title">Longe</h2>
+  <p>Les fermetures et réservations des espaces restent prioritaires.</p>
+  <p id="activity-booking-status" role="status"></p>
+  <div id="activity-bookings-list"></div>
+</section>
 
 <div id="avenir"></div>
 
@@ -477,5 +485,6 @@ else if(type==="paddock-accounts")loadPaddockCard()
 </script>
 <script src="assets/js/status-realtime.js?v=20261117-cours-airy1"></script>
 
+<script type="module" src="assets/js/pages/activity-bookings.js?v=20261221-longe-beta1"></script>
 </body>
 </html>
