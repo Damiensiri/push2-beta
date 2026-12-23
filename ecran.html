@@ -140,12 +140,15 @@
 @media (max-height: 780px) and (orientation: landscape) {
   .work-cards { display: flex; flex-direction: column; }
   .work-cards > .card { flex: 1 1 0; }
-  .work-cards > .card.has-reservation-preview { flex-grow: 1.6; }
-  .card.work-card { padding-block: 7px; row-gap: 4px; }
+  .work-cards > .card.has-reservation-preview { flex-grow: 1.9; }
+  .card.work-card { padding-block: 6px; row-gap: 3px; }
   .work-card .top .state { padding-block: 4px; }
+  .work-card .status-line { font-size: .88rem; }
+  .work-card .status-detail { margin-top: 3px; }
   .work-card .metric { padding-block: 3px; }
+  .work-card-notes .work-reservation-preview { font-size: .72rem; line-height: 1.17; }
   .work-card-notes .work-reservation-preview dl { row-gap: 1px; }
-  .work-card-notes .work-reservation-note { margin-top: 2px; }
+  .work-card-notes .work-reservation-note { margin-top: 2px; font-size: .68rem; }
 }
 
 .alert.has{
@@ -202,6 +205,14 @@
 }
 @media (max-height: 540px) and (orientation: landscape) {
   .work-cards > .card.has-reservation-preview { flex-grow: 2.2; }
+  .work-card-notes .work-reservation-preview {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: baseline;
+    column-gap: 5px;
+  }
+  .work-card-notes .work-reservation-preview dl { grid-column: 1 / -1; }
+  .work-card-notes .work-reservation-note { grid-column: 2; grid-row: 1; margin: 0; }
   .card.stable { padding-block: 6px; gap: 4px; }
   .stable-main { gap: 3px; }
   .stable-time { font-size: clamp(1.25rem, 3vw, 2rem); }
