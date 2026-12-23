@@ -415,4 +415,22 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.ok(visible.entries.some(row=>row.id===fullId && row.kind==="block" && row.start==="00:00" && row.finish==="24:00"));
   assert.equal((await call(blocks+"/"+fullId,"admin-fixture","DELETE")).status,200);
   assert.equal((await call(blocks,"admin-fixture","POST",{...allDay,date:addIsoDays(laterDate,2)})).status,201);
+  const clientBlocks = root + "/blocks";
+  assert.equal((await call(clientBlocks,"a","POST",blockInput)).status,403);
+  await DB.prepare("UPDATE users SET role='admin' WHERE id IN (1,2)").run();
+  assert.equal((await call(clientBlocks,"b","POST",blockInput)).status,403);
+  await DB.prepare("UPDATE users SET email='damiensiri.pro@hotmail.fr' WHERE id=1").run();
+  await DB.prepare("DELETE FROM horse_owners WHERE user_id=1").run();
+  const adminPlanner = await (await call(query,"a")).json();
+  assert.equal(adminPlanner.canBlock,true);
+  assert.deepEqual(adminPlanner.horses,[]);
+  assert.equal(adminPlanner.slots.find(row=>row.start==="17:00").canBlock,true);
+  assert.equal((await call(clientBlocks,"a","POST",{...blockInput,scope:"day"})).status,400);
+  assert.equal((await call(clientBlocks,"a","POST",{...blockInput,start:"17:10"})).status,409);
+  const adminBlock = await call(clientBlocks,"a","POST",blockInput);
+  assert.equal(adminBlock.status,201);
+  const reloaded = await (await call(query,"a")).json();
+  assert.ok(reloaded.slots.some(row=>row.start==="17:00" && row.blocked && !row.canBlock));
+  assert.equal((await call(clientBlocks,"a","POST",blockInput)).status,409);
+
 });

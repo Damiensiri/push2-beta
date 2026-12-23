@@ -8,6 +8,10 @@ const BOOKING_DAYS = 2;
 const WORK_RESERVATION_BUFFER = 15;
 const WORK_RESERVATION_SHORT_GAP = 60;
 
+function canBlockFromClient(viewer) {
+  return viewer.role === "admin" && viewer.email?.toLowerCase() === "damiensiri.pro@hotmail.fr";
+}
+
 function minute(time) {
   const [hours, minutes] = time.split(":").map(Number);
   return hours * 60 + minutes;
@@ -367,7 +371,7 @@ async function listManagedActivities(db, now, history, offset, space, activity) 
   return {entries:results.slice(0,50),nextOffset:results.length > 50 ? offset + 50 : null};
 }
 
-async function handleActivityBlocks(request, url, env, context, now, blockId) {
+async function handleActivityBlocks(request, url, env, context, now, blockId, clientLastDate) {
   const {json, cors, readJson, allowsSlot} = context;
   const reply = (data, status = 200) => json(data, status, cors);
   const fail = (error, status) => reply({error}, status);
@@ -399,6 +403,14 @@ async function handleActivityBlocks(request, url, env, context, now, blockId) {
     return fail("Choisissez une journée complète ou une heure de fin après l’heure de début.",400);
   }
   if (date === now.date && finish <= now.time) return fail("Cet horaire est déjà terminé.",400);
+  if (clientLastDate) {
+    if (scope !== "time" || date > clientLastDate) return fail("Choisissez un créneau du planning.",400);
+    const day = await activityDay(env,activity,space,date,now,null,allowsSlot);
+    if (!day.slots.some(slot => slot.start === start && slot.finish === finish &&
+        slot.state === "available" && slot.remaining === day.capacity)) {
+      return fail("Ce créneau ne peut plus être bloqué.",409);
+    }
+  }
   const elapsed = date === now.date ? now.time : "";
   const block = await env.DB.prepare(`INSERT INTO activity_booking_blocks(activity,space,date,start,finish,created_at)
     SELECT ?1,?2,?3,?4,?5,?6
@@ -420,8 +432,9 @@ export async function handleActivityBookings(request, url, env, context) {
   const config = pathname === "/api/activity-bookings";
   const calendar = pathname === "/api/activity-bookings/calendar";
   const bookings = pathname === "/api/activity-bookings/reservations";
+  const clientBlocks = pathname === "/api/activity-bookings/blocks";
   const cancellation = pathname.match(/^\/api\/activity-bookings\/reservations\/(\d+)$/);
-  if (!admin && !staff && !staffCancellation && !management && !blocks && !blockRemoval && !config && !calendar && !bookings && !cancellation) return null;
+  if (!admin && !staff && !staffCancellation && !management && !blocks && !blockRemoval && !config && !calendar && !bookings && !clientBlocks && !cancellation) return null;
 
   const {json, cors, readJson, isAdmin, authenticatedUser, parisNow, addIsoDays, allowsSlot, calendarRules, notifyBooking} = context;
   const reply = (data, status = 200) => json(data, status, cors);
@@ -485,6 +498,13 @@ export async function handleActivityBookings(request, url, env, context) {
 
   const viewer = await authenticatedUser(request, env);
   if (!viewer) return fail("Non autorisé", 401);
+  const canBlock = canBlockFromClient(viewer);
+  if (clientBlocks) {
+    if (!canBlock) return fail("Action interdite.",403);
+    if (method !== "POST") return fail("Méthode indisponible.",405);
+    return handleActivityBlocks(request, url, env, context, now, null, lastDate);
+  }
+
 
   if (cancellation && method === "DELETE") {
     const deleted = await cancelActivityBooking(env.DB, Number(cancellation[1]), viewer.id, now);
@@ -549,9 +569,12 @@ export async function handleActivityBookings(request, url, env, context) {
     if (!allowed || !validBookingDate(date) || date < now.date || date > lastDate) return fail("Espace ou date invalide.", 400);
     const [day, horses] = await Promise.all([
       activityDay(env, activity, space, date, now, viewer.id, allowsSlot),
-      activityHorses(env, viewer.id, date)
+      canBlock ? [] : activityHorses(env, viewer.id, date)
     ]);
-    return reply({date, today: now.date, lastDate, slots: day.slots, horses});
+    const slots = canBlock
+      ? day.slots.map(slot => ({...slot, canBlock:slot.state === "available" && slot.remaining === day.capacity}))
+      : day.slots;
+    return reply({date, today: now.date, lastDate, slots, horses, canBlock});
   }
 
   if (bookings && method === "POST") {

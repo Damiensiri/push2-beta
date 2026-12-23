@@ -50,6 +50,7 @@ function mountPlanner() {
   const status = document.getElementById("activity-status");
   let generation = 0;
   let saving = false;
+  let canBlock = false;
   let choices = [];
   let slots = [];
   let slotNotice = "";
@@ -89,24 +90,32 @@ function mountPlanner() {
   }
 
   function setButtons() {
-    list.querySelectorAll("button").forEach(button => {button.disabled = saving || !horse.value;});
+    list.querySelectorAll("button").forEach(button => {button.disabled = saving || (!canBlock && !horse.value);});
   }
 
-  async function book(slot) {
-    if (saving || !horse.value) return;
+  async function submitSlot(slot) {
+    if (saving || (canBlock ? !slot.canBlock : !horse.value)) return;
     saving = true;
     filters.disabled = true;
     setButtons();
+    const blocking = canBlock;
+    const payload = {activity, space: space.value, date: date.value, start: slot.start, finish: slot.finish};
+    if (!blocking) payload.horseId = Number(horse.value);
     try {
-      await api("/reservations", {method: "POST", body: JSON.stringify({
-        activity, space: space.value, date: date.value, start: slot.start, finish: slot.finish, horseId: Number(horse.value)
-      })});
-      location.assign(reservationsPage + "&confirmation=" + activity + "#mes-activites");
+      await api(blocking ? "/blocks" : "/reservations", {method: "POST", body: JSON.stringify(payload)});
     } catch (error) {
       saving = false;
       filters.disabled = false;
       await loadCalendar(error.message);
+      return;
     }
+    if (blocking) {
+      saving = false;
+      filters.disabled = false;
+      await refresh("Créneau bloqué.");
+      return;
+    }
+    location.assign(reservationsPage + "&confirmation=" + activity + "#mes-activites");
   }
 
   async function refresh(message = "") {
@@ -123,11 +132,18 @@ function mountPlanner() {
       status.textContent = message || (choices.length ? "" : "Aucun créneau à réserver pour le moment.");
       return;
     }
-    status.textContent = message || "Chargement des chevaux…";
+    status.textContent = message || "Chargement du planning…";
     try {
       const params = new URLSearchParams({activity, space: space.value, date: date.value});
       const data = await api("?" + params);
       if (version !== generation) return;
+      canBlock = data.canBlock === true;
+      slots = data.slots.filter(slot => ["available", "full"].includes(slot.state));
+      if (canBlock) {
+        slotNotice = message;
+        renderSlots();
+        return;
+      }
       const bookableHorses = data.horses.filter(row => !row.alreadyBooked);
       horse.replaceChildren(new Option("Sélectionner un cheval", ""), ...data.horses.map(row => {
         const option = new Option(row.alreadyBooked ? row.name + " · déjà réservé" : row.name, row.id);
@@ -137,7 +153,6 @@ function mountPlanner() {
       horseStep.hidden = false;
       horse.disabled = !bookableHorses.length;
       if (bookableHorses.some(row => String(row.id) === selected)) horse.value = selected;
-      slots = data.slots.filter(slot => ["available", "full"].includes(slot.state));
       slotNotice = message || (!data.horses.length ? "Aucun cheval actif n’est associé à votre compte." :
         !bookableHorses.length ? "Vos chevaux ont déjà une réservation pour ce jour." : "");
       renderSlots();
@@ -150,7 +165,7 @@ function mountPlanner() {
     list.replaceChildren();
     timetable.hidden = true;
     status.textContent = slotNotice;
-    if (!horse.value) return;
+    if (!canBlock && !horse.value) return;
     if (!slots.length) {
       status.textContent = slotNotice || "Aucun créneau ce jour pour cet espace.";
       return;
@@ -168,11 +183,12 @@ function mountPlanner() {
         availability.append(element("small", mine));
       }
       const action = element("td", "", "activity-timetable-action");
-      if (slot.state === "available") {
-        const button = element("button", "Réserver");
+      if (canBlock ? slot.canBlock : slot.state === "available") {
+        const actionLabel = canBlock ? "Bloquer" : "Réserver";
+        const button = element("button", actionLabel);
         button.type = "button";
-        button.setAttribute("aria-label", `Réserver de ${slot.start} à ${slot.finish}`);
-        button.onclick = () => book(slot);
+        button.setAttribute("aria-label", `${actionLabel} de ${slot.start} à ${slot.finish}`);
+        button.onclick = () => submitSlot(slot);
         action.append(button);
       }
       row.append(time, availability, action);
