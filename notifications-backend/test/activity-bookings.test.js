@@ -379,6 +379,13 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
     `/api/admin/planning/longe-slots?space=manege&week=${week}&dayIndex=${day-1}${taskId?"&taskId="+taskId:""}`,
     "admin-fixture")).json();
   assert.ok((await planningSlots()).slots.some(slot=>slot.start===staffSlot.start));
+  const autoSlots=await (await call(`/api/admin/planning/longe-slots?week=${week}&days=${day-1}`,"admin-fixture")).json();
+  assert.equal(autoSlots.required,true);
+  assert.ok(autoSlots.spaces.some(entry=>entry.space==="manege"&&entry.slots.some(slot=>slot.start===staffSlot.start)));
+  const manualTask={...taskInput,longeSpace:null};
+  assert.equal((await call(tasksPath,"admin-fixture","POST",manualTask)).status,409);
+  assert.equal((await call(tasksPath+"/batch","admin-fixture","POST",{...manualTask,dayIndexes:[day-1]})).status,409);
+
   const results=await Promise.all([call(tasksPath,"admin-fixture","POST",taskInput),
     call(tasksPath,"admin-fixture","POST",taskInput)]);
   assert.deepEqual(results.map(result=>result.status).sort(),[201,409]);
@@ -389,6 +396,11 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.equal(await DB.prepare("SELECT COUNT(*) AS n FROM planning_tasks WHERE type='longe'").first("n"),1);
   assert.equal((await call("/api/admin/activity-bookings/blocks/"+taskBlock.id,"admin-fixture","DELETE")).status,404);
   assert.ok(!(await planningSlots()).slots.some(slot=>slot.start===staffSlot.start));
+  const noFreeSlot=await (await call(`/api/admin/planning/longe-slots?week=${week}&days=${day-1}`,"admin-fixture")).json();
+  assert.equal(noFreeSlot.required,true);
+  assert.ok(noFreeSlot.spaces.every(entry=>entry.slots.length===0));
+  assert.equal((await call(tasksPath+"/"+plannedLonge.id,"admin-fixture","PATCH",{longeSpace:null})).status,409);
+
   assert.ok((await planningSlots(plannedLonge.id)).slots.some(slot=>slot.start===staffSlot.start));
   const publicSlot=await call(root+`?space=manege&date=${date}`,"a");
   assert.ok((await publicSlot.json()).slots.some(slot=>slot.start===staffSlot.start&&slot.blocked&&slot.remaining===0));
@@ -400,6 +412,17 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.equal((await call(tasksPath+"/"+plannedLonge.id,"admin-fixture","PATCH",{startsAt:"18:05",endsAt:"18:35"})).status,409);
   assert.equal((await call(tasksPath+"/"+plannedLonge.id,"admin-fixture","DELETE")).status,200);
   assert.ok((await planningSlots()).slots.some(slot=>slot.start===staffSlot.start));
+
+  const manualWeek=reservationWeekStart(dayAfter),manualDay=(new Date(dayAfter+"T12:00:00Z").getUTCDay()+6)%7;
+  const noProgram=await (await call(`/api/admin/planning/longe-slots?week=${manualWeek}&days=${manualDay}`,"admin-fixture")).json();
+  assert.deepEqual(noProgram,{required:false,spaces:[]});
+  const freeTask=await call(tasksPath,"admin-fixture","POST",{
+    ...manualTask,weekStart:manualWeek,dayIndex:manualDay,employeeId:null
+  });
+  assert.equal(freeTask.status,201);
+  const {task:unblockedTask}=await freeTask.json();
+  assert.equal(unblockedTask.longeSpace,null);
+  assert.equal((await call(tasksPath+"/"+unblockedTask.id,"admin-fixture","DELETE")).status,200);
 
   const horseId = longeWon ? 2 : 1;
   const owner = longeWon ? "b" : "a";

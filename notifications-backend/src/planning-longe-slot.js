@@ -1,9 +1,16 @@
-import {activityDay, ACTIVITY_SPACES, workReservationAllowsActivitySlot} from "./activity-bookings.js";
+import {activityDay, ACTIVITY_SPACES, slotsForDate, workReservationAllowsActivitySlot} from "./activity-bookings.js";
 import {reservationWeekStart} from "./work-reservations.js";
 
 export function loadTaskLongeBlock(db, taskId) {
   return db.prepare("SELECT id,space,date,start,finish FROM activity_booking_blocks WHERE planning_task_id=?")
     .bind(taskId).first();
+}
+
+export async function programmedTaskLongeSpaces(db, dates, today) {
+  const {results}=await db.prepare("SELECT space,settings_json FROM activity_booking_settings WHERE activity='longe'").all();
+  const settings=results.filter(row=>validTaskLongeSpace(row.space)).map(row=>({space:row.space,settings:JSON.parse(row.settings_json)}));
+  return Object.fromEntries(dates.map(date=>[date,date<today?[]:
+    settings.filter(row=>slotsForDate(row.settings,date).length>0).map(row=>row.space)]));
 }
 
 export async function loadTaskLongeSlots(env, space, date, now, allowsSlot, previous) {
