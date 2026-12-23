@@ -1,3 +1,4 @@
+import {loadTaskLongeBlock, loadTaskLongeSlots, taskLongeSlotConflict, unchangedTaskLongeBlock, validTaskLongeSpace, writeTaskLongeBlock} from "./planning-longe-slot.js";
 import {handleActivityBookings, hasActivityDateException, loadPlanningActivityBookings, resolveActivityCancellationMail, resolveActivityConfirmationMail, sendActivityConfirmationMail, slotsForDate} from "./activity-bookings.js";
 import {isWorkReservationSpace,reservationWeekStart,validateWorkReservations,loadWorkReservationWeek,saveWorkReservationWeek,loadPublicWorkReservations,applyActiveWorkReservation} from "./work-reservations.js";
 import {handleHorseHealth,processHorseReminders,resolveHealthMail} from './horse-health.js';
@@ -125,14 +126,14 @@ export default{
       if(kioskTask&&request.method==="POST"){
         const device=await kioskDevice(request,env);
         if(!device)return json({error:"Tablette non autorisée"},401,cors);
-        const task=await env.DB.prepare("SELECT * FROM planning_tasks WHERE id=? AND source<>'client'").bind(Number(kioskTask[1])).first();
-        if(!task)return json({error:"Tâche introuvable"},404,cors);
+        const task=await planningTaskWithLongeSlot(env.DB,Number(kioskTask[1]));
+        if(!task||task.source==="client")return json({error:"Tâche introuvable"},404,cors);
         if(task.completed_at)return json({task:publicPlanningTask(task),duplicate:true},200,cors);
         if(task.request_id)await completePaddockRequest(env,Number(task.request_id),"Réalisée depuis le planning");
         const now=new Date().toISOString();
         await env.DB.prepare("UPDATE planning_tasks SET completed_at=?,completed_by=?,updated_at=? WHERE id=? AND completed_at IS NULL")
           .bind(now,`tablette:${device.id}`,now,task.id).run();
-        const updated=await env.DB.prepare("SELECT * FROM planning_tasks WHERE id=?").bind(task.id).first();
+        const updated=await planningTaskWithLongeSlot(env.DB,task.id);
         await notifyRealtime(env,"planning");
         return json({task:publicPlanningTask(updated)},200,cors);
       }
@@ -789,6 +790,19 @@ export default{
           await notifyRealtime(env,"planning");return json({deleted:true},200,cors);
         }
 
+        if(request.method==="GET"&&url.pathname==="/api/admin/planning/longe-slots"){
+          const space=url.searchParams.get("space"),week=validWeekStart(url.searchParams.get("week"));
+          const dayIndex=Number(url.searchParams.get("dayIndex")??-1),taskId=Number(url.searchParams.get("taskId")||0);
+          if(!validTaskLongeSpace(space)||!week||!Number.isInteger(dayIndex)||dayIndex<0||dayIndex>6||
+              !Number.isSafeInteger(taskId)||taskId<0)return json({error:"Espace ou jour invalide."},400,cors);
+          const date=addIsoDays(week,dayIndex),previous=taskId?await loadTaskLongeBlock(env.DB,taskId):null;
+          const {slots}=await loadTaskLongeSlots(env,space,date,parisNow(),loadActivitySlotRules,previous);
+          if(previous?.space===space&&previous.date===date&&!slots.some(slot=>slot.start===previous.start&&slot.finish===previous.finish)){
+            slots.unshift({start:previous.start,finish:previous.finish});
+          }
+          return json({slots},200,cors);
+        }
+
         if(request.method==="POST"&&url.pathname==="/api/admin/planning/tasks"){
           const input=await readJson(request);const validated=validatePlanningTask(input);
           if(validated.error)return json({error:validated.error},400,cors);
@@ -799,15 +813,25 @@ export default{
           const now=new Date().toISOString();
           if(validated.employeeId&&!await planningEmployeeAvailable(env,validated.employeeId,validated.weekStart,validated.dayIndex))
             return json({error:"Ce salarié ne travaille pas ce jour-là"},409,cors);
-          try{const result=await env.DB.prepare(`INSERT INTO planning_tasks(week_start,horse_id,day_index,type,description,paddock,starts_at,ends_at,request_id,employee_id,pwa_visible,position,created_at,updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?,?)`).bind(validated.weekStart,validated.horseId,validated.dayIndex,validated.type,validated.description,validated.paddock,validated.startsAt,validated.endsAt,validated.requestId,validated.employeeId,Number(validated.pwaVisible),now,now).run();
-            const task=await env.DB.prepare("SELECT * FROM planning_tasks WHERE id=?").bind(result.meta.last_row_id).first();await notifyRealtime(env,"planning");return json({task:publicPlanningTask(task)},201,cors);
-          }catch(error){if(String(error?.message||error).includes("UNIQUE"))return json({error:"Cette demande est déjà liée au planning"},409,cors);throw error;}
+          const reservation=await preparePlanningLongeSave(env,validated,input?.longeSpace,null,null);
+          if(reservation.error)return json({error:reservation.error},reservation.status,cors);
+          try{
+            const insert=env.DB.prepare(`INSERT INTO planning_tasks(week_start,horse_id,day_index,type,description,paddock,starts_at,ends_at,request_id,employee_id,pwa_visible,position,created_at,updated_at)
+              VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?,?)`).bind(validated.weekStart,validated.horseId,validated.dayIndex,validated.type,validated.description,validated.paddock,validated.startsAt,validated.endsAt,validated.requestId,validated.employeeId,Number(validated.pwaVisible),now,now);
+            const [result]=reservation.statement?await env.DB.batch([insert,reservation.statement]):[await insert.run()];
+            const task=await planningTaskWithLongeSlot(env.DB,result.meta.last_row_id);
+            await notifyRealtime(env,"planning");return json({task:publicPlanningTask(task)},201,cors);
+          }catch(error){
+            if(taskLongeSlotConflict(error))return json({error:"Ce créneau n’est plus disponible."},409,cors);
+            if(String(error?.message||error).includes("UNIQUE"))return json({error:"Cette demande est déjà liée au planning"},409,cors);
+            throw error;
+          }
         }
 
         if(request.method==="POST"&&url.pathname==="/api/admin/planning/tasks/batch"){
           const input=await readJson(request);const days=[...new Set((Array.isArray(input?.dayIndexes)?input.dayIndexes:[]).map(Number))].sort((a,b)=>a-b);
           if(!days.length||days.length>7||days.some(day=>!Number.isInteger(day)||day<0||day>6))return json({error:"Sélection de jours invalide"},400,cors);
+          if(input?.longeSpace)return json({error:"Sélectionnez un seul jour pour bloquer un créneau de longe."},400,cors);
           if(input?.requestId&&days.length>1)return json({error:"Une demande de mise au paddock ne peut être liée qu’à une seule journée"},409,cors);
           const tasks=days.map(dayIndex=>validatePlanningTask({...input,dayIndex}));const invalid=tasks.find(task=>task.error);
           if(invalid)return json({error:invalid.error},400,cors);
@@ -842,8 +866,24 @@ export default{
             if(!Number.isInteger(taskId)||!Number.isInteger(horseId)||!Number.isInteger(dayIndex)||dayIndex<0||dayIndex>6||!Number.isInteger(position)||position<0)return json({error:"Déplacement de tâche invalide"},400,cors);
             const membership=await env.DB.prepare("SELECT 1 ok FROM planning_horses WHERE id=?").bind(horseId).first();
             if(!membership)return json({error:"Cheval introuvable"},409,cors);
-            await env.DB.prepare("UPDATE planning_tasks SET horse_id=?,day_index=?,position=?,updated_at=? WHERE id=? AND week_start=? AND source<>'client'")
-              .bind(horseId,dayIndex,position,new Date().toISOString(),taskId,week).run();
+            const block=await loadTaskLongeBlock(env.DB,taskId);
+            const update=env.DB.prepare("UPDATE planning_tasks SET horse_id=?,day_index=?,position=?,updated_at=? WHERE id=? AND week_start=? AND source<>'client'")
+              .bind(horseId,dayIndex,position,new Date().toISOString(),taskId,week);
+            if(block){
+              const task=await env.DB.prepare("SELECT * FROM planning_tasks WHERE id=? AND week_start=? AND source<>'client'").bind(taskId,week).first();
+              if(!task)return json({error:"Tâche introuvable."},404,cors);
+              if(task.day_index!==dayIndex&&task.employee_id&&!await planningEmployeeAvailable(env,task.employee_id,week,dayIndex))
+                return json({error:"Ce salarié ne travaille pas ce jour-là"},409,cors);
+              const reservation=await preparePlanningLongeSave(env,{type:task.type,weekStart:week,dayIndex,startsAt:task.starts_at,endsAt:task.ends_at},block.space,block,taskId);
+              if(reservation.error)return json({error:reservation.error},reservation.status,cors);
+              try{
+                if(reservation.statement)await env.DB.batch([update,reservation.statement]);
+                else await update.run();
+              }catch(error){
+                if(taskLongeSlotConflict(error))return json({error:"Ce créneau n’est plus disponible."},409,cors);
+                throw error;
+              }
+            }else await update.run();
           }
           await notifyRealtime(env,"planning");return json(await loadPlanning(env,week),200,cors);
         }
@@ -857,7 +897,7 @@ export default{
           const current=await env.DB.prepare("SELECT * FROM planning_tasks WHERE id=? AND source<>'client'").bind(Number(adminTask[1])).first();
           if(!current)return json({error:"Tâche introuvable"},404,cors);
           const input=await readJson(request);
-          const edits=["horseId","dayIndex","type","description","paddock","startsAt","endsAt","requestId","employeeId","pwaVisible"].some(key=>input[key]!==undefined);
+          const edits=["horseId","dayIndex","type","description","paddock","startsAt","endsAt","requestId","employeeId","pwaVisible","longeSpace"].some(key=>input[key]!==undefined);
           if(edits){
             const validated=validatePlanningTask({weekStart:current.week_start,horseId:input.horseId??current.horse_id,
               dayIndex:input.dayIndex??current.day_index,type:input.type??current.type,description:input.description??current.description,
@@ -874,14 +914,25 @@ export default{
               ||Number(validated.dayIndex)!==Number(current.day_index);
             if(assignmentChanged&&validated.employeeId&&!await planningEmployeeAvailable(env,validated.employeeId,validated.weekStart,validated.dayIndex))
               return json({error:"Ce salarié ne travaille pas ce jour-là"},409,cors);
-            try{await env.DB.prepare(`UPDATE planning_tasks SET horse_id=?,day_index=?,type=?,description=?,paddock=?,starts_at=?,ends_at=?,request_id=?,employee_id=?,pwa_visible=?,updated_at=? WHERE id=?`)
-              .bind(validated.horseId,validated.dayIndex,validated.type,validated.description,validated.paddock,validated.startsAt,
-                validated.endsAt,validated.requestId,validated.employeeId,Number(validated.pwaVisible),new Date().toISOString(),current.id).run();}
-            catch(error){if(String(error?.message||error).includes("UNIQUE"))return json({error:"Cette demande est déjà liée au planning"},409,cors);throw error;}
+            const block=await loadTaskLongeBlock(env.DB,current.id);
+            const space=input.longeSpace===undefined?(block?.space||null):input.longeSpace;
+            const reservation=await preparePlanningLongeSave(env,validated,space,block,current.id);
+            if(reservation.error)return json({error:reservation.error},reservation.status,cors);
+            try{
+              const update=env.DB.prepare(`UPDATE planning_tasks SET horse_id=?,day_index=?,type=?,description=?,paddock=?,starts_at=?,ends_at=?,request_id=?,employee_id=?,pwa_visible=?,updated_at=? WHERE id=?`)
+                .bind(validated.horseId,validated.dayIndex,validated.type,validated.description,validated.paddock,validated.startsAt,
+                  validated.endsAt,validated.requestId,validated.employeeId,Number(validated.pwaVisible),new Date().toISOString(),current.id);
+              if(reservation.statement)await env.DB.batch([update,reservation.statement]);
+              else await update.run();
+            }catch(error){
+              if(taskLongeSlotConflict(error))return json({error:"Ce créneau n’est plus disponible."},409,cors);
+              if(String(error?.message||error).includes("UNIQUE"))return json({error:"Cette demande est déjà liée au planning"},409,cors);
+              throw error;
+            }
           }
           if(input.completed===false){await env.DB.prepare("UPDATE planning_tasks SET completed_at=NULL,completed_by=NULL,updated_at=? WHERE id=?").bind(new Date().toISOString(),current.id).run();}
           else if(input.completed===true&&!current.completed_at){if(current.request_id)await completePaddockRequest(env,Number(current.request_id),"Réalisée depuis le planning");const now=new Date().toISOString();await env.DB.prepare("UPDATE planning_tasks SET completed_at=?,completed_by='backstage',updated_at=? WHERE id=?").bind(now,now,current.id).run();}
-          await notifyRealtime(env,"planning");const updated=await env.DB.prepare("SELECT * FROM planning_tasks WHERE id=?").bind(current.id).first();return json({task:publicPlanningTask(updated)},200,cors);
+          await notifyRealtime(env,"planning");const updated=await planningTaskWithLongeSlot(env.DB,current.id);return json({task:publicPlanningTask(updated)},200,cors);
         }
 
         if(request.method==="POST"&&url.pathname==="/api/admin/planning/device-token"){
@@ -3527,11 +3578,34 @@ function validHorseIds(value){
   return ids;
 }
 
+function planningTaskWithLongeSlot(db,id){
+  return db.prepare(`SELECT t.*,b.space AS longe_space,e.name AS employee_name,e.color AS employee_color
+    FROM planning_tasks t LEFT JOIN activity_booking_blocks b ON b.planning_task_id=t.id
+    LEFT JOIN staff_employees e ON e.id=t.employee_id WHERE t.id=?`).bind(id).first();
+}
+
+async function preparePlanningLongeSave(env,task,space,previous,taskId){
+  if(space==null||space===""){
+    return {statement:previous?env.DB.prepare("DELETE FROM activity_booking_blocks WHERE planning_task_id=?").bind(taskId):null};
+  }
+  if(task.type!=="longe"||!validTaskLongeSpace(space)||!task.startsAt||!task.endsAt){
+    return {error:"Choisissez un espace et un créneau de longe.",status:400};
+  }
+  const date=addIsoDays(task.weekStart,task.dayIndex);
+  if(unchangedTaskLongeBlock(previous,space,date,task.startsAt,task.endsAt))return {};
+  const now=parisNow();
+  const day=await loadTaskLongeSlots(env,space,date,now,loadActivitySlotRules,previous);
+  if(!day.slots.some(slot=>slot.start===task.startsAt&&slot.finish===task.endsAt)){
+    return {error:"Ce créneau n’est plus disponible.",status:409};
+  }
+  return {statement:writeTaskLongeBlock(env.DB,{space,date,start:task.startsAt,finish:task.endsAt,revision:day.revision,now:now.iso,taskId,previousBlockId:previous?.id??null})};
+}
+
 function publicPlanningTask(row){
   return{id:Number(row.id),weekStart:row.week_start,horseId:Number(row.horse_id),dayIndex:Number(row.day_index),
     pwaVisible:Boolean(row.pwa_visible),pwaAutomatic:["cours","concours","proprietaire"].includes(row.type)||(row.type==="paddock"&&row.request_id!=null),
     type:row.type,description:row.description||"",paddock:row.paddock||"",startsAt:row.starts_at||"",
-    endsAt:row.ends_at||"",requestId:row.request_id===null?null:Number(row.request_id),position:Number(row.position||0),
+    endsAt:row.ends_at||"",longeSpace:row.longe_space||null,requestId:row.request_id===null?null:Number(row.request_id),position:Number(row.position||0),
     employeeId:row.employee_id===null||row.employee_id===undefined?null:Number(row.employee_id),
     employeeName:row.employee_name||"",employeeColor:row.employee_color||"",
     employeeAvailable:row.employee_id===null||row.employee_id===undefined?true:Boolean(Number(row.employee_available)),
@@ -3543,13 +3617,14 @@ async function loadPlanning(env,week,includeRequests=false,horseIds=null,include
   const [horseResult,taskResult,reservationResult,hoursResult,requestResult,employeeResult,activityBookings]=await Promise.all([
     env.DB.prepare(`SELECT h.id,h.name,wh.position FROM planning_week_horses wh JOIN planning_horses h ON h.id=wh.horse_id
       WHERE wh.week_start=? AND h.status='active' ORDER BY wh.position,h.name`).bind(week).all(),
-    env.DB.prepare(`SELECT 'task' AS event_kind,json_object('id',t.id,'week_start',t.week_start,'horse_id',t.horse_id,'day_index',t.day_index,'type',t.type,'description',t.description,'paddock',t.paddock,'starts_at',t.starts_at,'ends_at',t.ends_at,'request_id',t.request_id,'position',t.position,'completed_at',t.completed_at,'completed_by',t.completed_by,'employee_id',t.employee_id,'source',t.source,'pwa_visible',t.pwa_visible,'created_by_user_id',t.created_by_user_id,
+    env.DB.prepare(`SELECT 'task' AS event_kind,json_object('id',t.id,'week_start',t.week_start,'horse_id',t.horse_id,'day_index',t.day_index,'type',t.type,'description',t.description,'paddock',t.paddock,'starts_at',t.starts_at,'ends_at',t.ends_at,'request_id',t.request_id,'position',t.position,'completed_at',t.completed_at,'completed_by',t.completed_by,'employee_id',t.employee_id,'source',t.source,'pwa_visible',t.pwa_visible,'created_by_user_id',t.created_by_user_id,'longe_space',b.space,
       'employee_name',e.name,'employee_color',e.color,'employee_available',
       CASE WHEN t.employee_id IS NULL THEN 1 WHEN EXISTS(
         SELECT 1 FROM staff_shifts s WHERE s.employee_id=t.employee_id AND s.status='work'
           AND s.work_date=date(t.week_start,printf('+%d days',t.day_index))
       ) THEN 1 ELSE 0 END) AS payload
       FROM planning_tasks t LEFT JOIN staff_employees e ON e.id=t.employee_id
+      LEFT JOIN activity_booking_blocks b ON b.planning_task_id=t.id
       WHERE t.week_start=? AND t.source<>'client' AND EXISTS(SELECT 1 FROM planning_week_horses wh
         WHERE wh.week_start=t.week_start AND wh.horse_id=t.horse_id)${taskFilter}
       UNION ALL

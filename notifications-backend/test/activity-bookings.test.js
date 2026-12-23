@@ -76,7 +76,9 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   t.after(() => mf.dispose());
   const DB = await mf.getD1Database("DB");
   const schema = await readFile(new URL("../schema.sql",import.meta.url),"utf8");
-  const legacySchema = schema.replace(/(CREATE TABLE IF NOT EXISTS activity_bookings \([\s\S]*?user_id INTEGER) REFERENCES users/, "$1 NOT NULL REFERENCES users");
+  const legacySchema = schema.replace(/(CREATE TABLE IF NOT EXISTS activity_bookings \([\s\S]*?user_id INTEGER) REFERENCES users/, "$1 NOT NULL REFERENCES users")
+    .replace(",\n  planning_task_id INTEGER REFERENCES planning_tasks(id) ON DELETE CASCADE","")
+    .replace("CREATE UNIQUE INDEX IF NOT EXISTS activity_booking_blocks_task ON activity_booking_blocks(planning_task_id);","");
   const statements = legacySchema.replace(/--[^\n]*/g,"").match(/\s*CREATE TRIGGER[\s\S]*?END;|[^;]+;/g) || [];
   await DB.batch(statements.map(sql => DB.prepare(sql.trim())));
   await DB.batch([
@@ -100,7 +102,7 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const confirmationMigration = await readFile(new URL("../migrations/0039_activity_booking_confirmation.sql",import.meta.url),"utf8");
   await DB.prepare(confirmationMigration.trim()).run();
   for (const name of ["0015_stable_planning","0018_planning_task_employees","0024_horse_planning",
-    "0025_paddock_booking_horses","0028_planning_pwa_visibility","0040_activity_booking_employee"]) {
+    "0025_paddock_booking_horses","0028_planning_pwa_visibility","0040_activity_booking_employee","0041_planning_longe_slot"]) {
     const sql = await readFile(new URL(`../migrations/${name}.sql`,import.meta.url),"utf8");
     await DB.batch(sql.replace(/--[^\n]*/g,"").split(";").map(text=>text.trim()).filter(Boolean).map(text=>DB.prepare(text)));
   }
@@ -370,6 +372,34 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.ok(planningBroadcasts.includes("planning"));
   assert.equal((await staffCancel(staffId)).status,200);
   assert.deepEqual(await tabletEvents(),[]);
+  const tasksPath="/api/admin/planning/tasks";
+  const taskInput={weekStart:week,dayIndex:day-1,horseId:3,type:"longe",description:"Demande de longe",
+    longeSpace:"manege",startsAt:staffSlot.start,endsAt:staffSlot.finish,employeeId:1,pwaVisible:false};
+  const planningSlots=async taskId=>await (await call(
+    `/api/admin/planning/longe-slots?space=manege&week=${week}&dayIndex=${day-1}${taskId?"&taskId="+taskId:""}`,
+    "admin-fixture")).json();
+  assert.ok((await planningSlots()).slots.some(slot=>slot.start===staffSlot.start));
+  const results=await Promise.all([call(tasksPath,"admin-fixture","POST",taskInput),
+    call(tasksPath,"admin-fixture","POST",taskInput)]);
+  assert.deepEqual(results.map(result=>result.status).sort(),[201,409]);
+  const {task:plannedLonge}=await results.find(result=>result.status===201).json();
+  assert.equal(plannedLonge.longeSpace,"manege");
+  const taskBlock=await DB.prepare("SELECT id,planning_task_id FROM activity_booking_blocks WHERE planning_task_id=?").bind(plannedLonge.id).first();
+  assert.equal(taskBlock.planning_task_id,plannedLonge.id);
+  assert.equal(await DB.prepare("SELECT COUNT(*) AS n FROM planning_tasks WHERE type='longe'").first("n"),1);
+  assert.equal((await call("/api/admin/activity-bookings/blocks/"+taskBlock.id,"admin-fixture","DELETE")).status,404);
+  assert.ok(!(await planningSlots()).slots.some(slot=>slot.start===staffSlot.start));
+  assert.ok((await planningSlots(plannedLonge.id)).slots.some(slot=>slot.start===staffSlot.start));
+  const publicSlot=await call(root+`?space=manege&date=${date}`,"a");
+  assert.ok((await publicSlot.json()).slots.some(slot=>slot.start===staffSlot.start&&slot.blocked&&slot.remaining===0));
+  const tabletPlan=await (await call(kioskPath,"tablet-fixture")).json();
+  assert.deepEqual(tabletPlan.tasks.map(task=>[task.id,task.longeSpace,task.employeeName]),
+    [[plannedLonge.id,"manege","Salarié présent"]]);
+  assert.equal((await call(`/api/planning/tasks/${plannedLonge.id}/complete`,"tablet-fixture","POST")).status,200);
+  assert.equal((await call(tasksPath+"/"+plannedLonge.id,"admin-fixture","PATCH",{completed:false,description:"Corrigée"})).status,200);
+  assert.equal((await call(tasksPath+"/"+plannedLonge.id,"admin-fixture","PATCH",{startsAt:"18:05",endsAt:"18:35"})).status,409);
+  assert.equal((await call(tasksPath+"/"+plannedLonge.id,"admin-fixture","DELETE")).status,200);
+  assert.ok((await planningSlots()).slots.some(slot=>slot.start===staffSlot.start));
 
   const horseId = longeWon ? 2 : 1;
   const owner = longeWon ? "b" : "a";

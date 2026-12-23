@@ -162,17 +162,17 @@ export async function loadPlanningActivityBookings(db, week, horseIds, now, staf
   }));
 }
 
-function loadActivityBlocks(db, space, date) {
-  return db.prepare("SELECT start,finish FROM activity_booking_blocks WHERE space=? AND date=?").bind(space,date).all();
+function loadActivityBlocks(db, space, date, ignoredBlockId = null) {
+  return db.prepare("SELECT start,finish FROM activity_booking_blocks WHERE space=? AND date=? AND (?3 IS NULL OR id<>?3)").bind(space,date,ignoredBlockId).all();
 }
 
-export async function activityDay(env, activity, space, date, now, viewerId, allowsSlot) {
+export async function activityDay(env, activity, space, date, now, viewerId, allowsSlot, ignoredBlockId = null) {
   const [settings, booked, blocks, rules] = await Promise.all([
     bookingSettings(env.DB, activity, space),
     env.DB.prepare(`SELECT b.activity,b.start,b.finish, b.user_id=?1 OR (b.user_id IS NULL AND EXISTS(
         SELECT 1 FROM horse_owners o WHERE o.horse_id=b.horse_id AND o.user_id=?1)) AS requested
       FROM activity_bookings b WHERE b.space=?2 AND b.date=?3`).bind(viewerId, space, date).all(),
-    loadActivityBlocks(env.DB, space, date),
+    loadActivityBlocks(env.DB, space, date, ignoredBlockId),
     allowsSlot(env, space, activity, date)
   ]);
   const dateException = hasActivityDateException(settings, date);
@@ -209,6 +209,25 @@ function employeeWorksOn(employeeParam, dateExpression) {
     WHERE e.id=${employeeParam} AND e.active=1 AND s.work_date=${dateExpression} AND s.status='work')`;
 }
 
+// Use the same published-reservation buffers for customer bookings and task slots.
+export function workReservationAllowsActivitySlot({week,space,date,start,finish}) {
+  return `NOT EXISTS(
+        WITH reservations AS (
+          SELECT CAST(strftime('%s', json_extract(r.value,'$.start')) AS INTEGER) AS starts_at,
+            CAST(strftime('%s', json_extract(r.value,'$.finish')) AS INTEGER) AS ends_at
+          FROM work_reservation_weeks w, json_each(w.published_json) AS r
+          WHERE w.week_start=${week} AND json_extract(r.value,'$.space')=${space} AND json_extract(r.value,'$.date')=${date}
+        ), gaps AS (
+          SELECT starts_at, ends_at, MAX(ends_at) OVER (
+            ORDER BY starts_at,ends_at ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+          ) AS previous_end FROM reservations
+        )
+        SELECT 1 FROM gaps
+        WHERE starts_at - CASE WHEN previous_end IS NULL OR starts_at-previous_end > ${WORK_RESERVATION_SHORT_GAP * 60}
+          THEN ${WORK_RESERVATION_BUFFER * 60} ELSE 0 END < CAST(strftime('%s', ${finish}) AS INTEGER)
+          AND CAST(strftime('%s', ${start}) AS INTEGER) < ends_at + ${WORK_RESERVATION_BUFFER * 60})`;
+}
+
 export async function insertActivityBooking(db, {activity, space, date, start, finish, userId, horseId, now, revision, capacity, confirmationToken = null, employeeId = null}) {
   // D1 serializes these writes. Capacity, horse availability and the configuration revision
   // are checked in the same statement that takes the place.
@@ -222,21 +241,7 @@ export async function insertActivityBooking(db, {activity, space, date, start, f
         b.horse_id=?7 OR (b.space=?2 AND b.activity<>?1 AND b.start<?5 AND b.finish>?4)))
       AND NOT EXISTS(SELECT 1 FROM activity_booking_blocks b WHERE b.space=?2 AND b.date=?3
         AND b.start<?5 AND b.finish>?4)
-      AND NOT EXISTS(
-        WITH reservations AS (
-          SELECT CAST(strftime('%s', json_extract(r.value,'$.start')) AS INTEGER) AS starts_at,
-            CAST(strftime('%s', json_extract(r.value,'$.finish')) AS INTEGER) AS ends_at
-          FROM work_reservation_weeks w, json_each(w.published_json) AS r
-          WHERE w.week_start=?11 AND json_extract(r.value,'$.space')=?2 AND json_extract(r.value,'$.date')=?3
-        ), gaps AS (
-          SELECT starts_at, ends_at, MAX(ends_at) OVER (
-            ORDER BY starts_at,ends_at ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
-          ) AS previous_end FROM reservations
-        )
-        SELECT 1 FROM gaps
-        WHERE starts_at - CASE WHEN previous_end IS NULL OR starts_at-previous_end > ${WORK_RESERVATION_SHORT_GAP * 60}
-          THEN ${WORK_RESERVATION_BUFFER * 60} ELSE 0 END < CAST(strftime('%s', ?5) AS INTEGER)
-          AND CAST(strftime('%s', ?4) AS INTEGER) < ends_at + ${WORK_RESERVATION_BUFFER * 60})
+      AND ${workReservationAllowsActivitySlot({week:"?11",space:"?2",date:"?3",start:"?4",finish:"?5"})}
       AND (SELECT COUNT(*) FROM activity_bookings b WHERE b.activity=?1 AND b.space=?2
         AND b.date=?3 AND b.start<?5 AND b.finish>?4) < ?10
     RETURNING id`).bind(activity, space, date, start, finish, userId, horseId, now, revision, capacity, reservationWeekStart(date), confirmationToken, employeeId).first();
@@ -392,7 +397,7 @@ async function listManagedActivities(db, now, history, offset, space, activity) 
   const bookingRows = `SELECT ${BOOKING_COLUMNS},'booking' AS kind,
     (date > ?1 OR (date = ?1 AND start > ?2)) AS removable,NULL AS reason,NULL AS email ${BOOKING_FROM}`;
   const blockRows = `SELECT id,activity,space,date,start,finish,NULL AS horseId,NULL AS horse,'block' AS kind,
-    (date > ?1 OR (date = ?1 AND finish > ?2)) AS removable,NULL AS reason,NULL AS email FROM activity_booking_blocks`;
+    (planning_task_id IS NULL AND (date > ?1 OR (date = ?1 AND finish > ?2))) AS removable,NULL AS reason,NULL AS email FROM activity_booking_blocks`;
   const filter = history ? ended : `NOT (${ended})`;
   const archived = history ? `UNION ALL SELECT id,activity,space,date,start,finish,NULL,horse,'cancelled',0,reason,mail_status
     FROM activity_booking_cancellations` : "";
@@ -411,7 +416,7 @@ async function handleActivityBlocks(request, url, env, context, now, blockId, cl
   const fail = (error, status) => reply({error}, status);
   const {method} = request;
   if (blockId && method === "DELETE") {
-    const deleted = await env.DB.prepare(`DELETE FROM activity_booking_blocks WHERE id=?
+    const deleted = await env.DB.prepare(`DELETE FROM activity_booking_blocks WHERE id=? AND planning_task_id IS NULL
       AND (date>? OR (date=? AND finish>?)) RETURNING id`).bind(Number(blockId),now.date,now.date,now.time).first();
     return deleted ? reply({deleted:true}) : fail("Blocage introuvable ou terminé.",404);
   }

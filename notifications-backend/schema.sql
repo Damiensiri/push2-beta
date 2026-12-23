@@ -459,9 +459,12 @@ CREATE TABLE IF NOT EXISTS activity_booking_blocks (
   date TEXT NOT NULL,
   start TEXT NOT NULL,
   finish TEXT NOT NULL CHECK(start < finish),
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  planning_task_id INTEGER REFERENCES planning_tasks(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS activity_booking_blocks_space_date ON activity_booking_blocks(space,date,start,finish);
+
+CREATE UNIQUE INDEX IF NOT EXISTS activity_booking_blocks_task ON activity_booking_blocks(planning_task_id);
 
 CREATE TABLE IF NOT EXISTS activity_booking_cancellations (
   id INTEGER PRIMARY KEY,
