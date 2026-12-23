@@ -82,7 +82,7 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   await DB.batch([
     DB.prepare("CREATE TABLE planning_horses(id INTEGER PRIMARY KEY,name TEXT,status TEXT)"),
     DB.prepare("CREATE TABLE horse_owners(horse_id INTEGER,user_id INTEGER)"),
-    DB.prepare("CREATE TABLE planning_week_horses(week_start TEXT,horse_id INTEGER)"),
+    DB.prepare("CREATE TABLE planning_week_horses(week_start TEXT,horse_id INTEGER,position INTEGER DEFAULT 0)"),
     DB.prepare("INSERT INTO planning_horses VALUES (1,'Alezan','active'),(2,'Pie','active'),(3,'Tornado','active')"),
     DB.prepare("INSERT INTO horse_owners VALUES (1,1),(2,2)"),
     DB.prepare(`INSERT INTO users(id,email,first_name,last_name,password_hash,password_salt,password_iterations,created_at,updated_at)
@@ -99,6 +99,11 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   await DB.batch(migration.split(";").map(sql=>sql.trim()).filter(Boolean).map(sql=>DB.prepare(sql)));
   const confirmationMigration = await readFile(new URL("../migrations/0039_activity_booking_confirmation.sql",import.meta.url),"utf8");
   await DB.prepare(confirmationMigration.trim()).run();
+  for (const name of ["0015_stable_planning","0018_planning_task_employees","0024_horse_planning",
+    "0025_paddock_booking_horses","0028_planning_pwa_visibility","0040_activity_booking_employee"]) {
+    const sql = await readFile(new URL(`../migrations/${name}.sql`,import.meta.url),"utf8");
+    await DB.batch(sql.replace(/--[^\n]*/g,"").split(";").map(text=>text.trim()).filter(Boolean).map(text=>DB.prepare(text)));
+  }
   assert.equal((await DB.prepare("SELECT user_id FROM activity_bookings WHERE id=42").first()).user_id,1);
   const date = addIsoDays(parisNow().date,1);
   const day = new Date(date+"T12:00:00Z").getUTCDay() || 7;
@@ -106,6 +111,15 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const env = {DB,ENVIRONMENT:"beta",ADMIN_TOKEN:"admin-fixture",MAILER_ENDPOINT:"https://mail.fixture.invalid",
     ONESIGNAL_APP_ID:"fixture-app",ONESIGNAL_REST_API_KEY:"fixture-key",PUSH_ENABLED:"true"};
   await DB.prepare("INSERT INTO admin_push_subscriptions(subscription_id,created_at,updated_at) VALUES('fixture-device','','')").run();
+  const planningBroadcasts = [];
+  env.REALTIME_HUB = {idFromName:()=>1,get:()=>({fetch:async (_url,request)=>{
+    planningBroadcasts.push(JSON.parse(request.body).type);
+    return new Response(null,{status:204});
+  }})};
+  const deviceHash = Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode("tablet-fixture"))).toString("base64");
+  await DB.prepare("INSERT INTO planning_kiosk_devices(label,token_hash,created_at,updated_at) VALUES('Tablette',?,'','')").bind(deviceHash).run();
+  await DB.prepare("INSERT INTO staff_employees(id,name,created_at,updated_at) VALUES(1,'Salarié présent','',''),(2,'Salarié absent','','')").run();
+  await DB.prepare("INSERT INTO staff_shifts(employee_id,work_date,status,created_at,updated_at) VALUES(1,?,'work','',''),(2,?,'rest','','')").bind(date,date).run();
   const waits = [];
   const pushEvents = [];
   const emails = [];
@@ -319,22 +333,43 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const futureBooking = await call(staff,"admin-fixture","POST",{...noOwner,date:laterDate});
   assert.equal(futureBooking.status,201);
   const weekLater = reservationWeekStart(laterDate);
-  await DB.prepare("INSERT INTO planning_week_horses VALUES (?,?)").bind(weekLater,3).run();
+  await DB.prepare("INSERT INTO planning_week_horses(week_start,horse_id) VALUES (?,?)").bind(weekLater,3).run();
   assert.ok((await loadPlanningActivityBookings(DB,weekLater,[3],parisNow())).some(row=>row.date===laterDate));
   const available = await (await call(staff+`?space=manege&date=${date}&horseId=3`,"admin-fixture")).json();
   assert.ok(available.slots.some(row=>row.start==="17:30"));
-  const staffCreated = await call(staff,"admin-fixture","POST",noOwner);
+  assert.equal((await call(staff,"admin-fixture","POST",{...noOwner,employeeId:2})).status,409);
+  const staffCreated = await call(staff,"admin-fixture","POST",{...noOwner,employeeId:1});
   assert.equal(staffCreated.status,201);
   const {id:staffId} = await staffCreated.json();
   assert.equal((await DB.prepare("SELECT user_id FROM activity_bookings WHERE id=?").bind(staffId).first()).user_id,null);
   assert.equal((await call(staff,"admin-fixture","POST",noOwner)).status,409);
   const week = reservationWeekStart(date);
-  await DB.prepare("INSERT INTO planning_week_horses VALUES (?,?)").bind(week,3).run();
+  await DB.prepare("INSERT INTO planning_week_horses(week_start,horse_id) VALUES (?,?)").bind(week,3).run();
   const events = await loadPlanningActivityBookings(DB,week,[3],parisNow());
   assert.equal(events.length,1);
   assert.equal(events[0].sourceId,staffId);
   assert.equal(events[0].canCancel,true);
+  assert.equal(events[0].canAssign,true);
+  assert.equal(events[0].employeeId,1);
+  const kioskPath = "/api/planning?activityBookings=1&week="+week;
+  const tabletEvents = async () => {
+    const response = await call(kioskPath,"tablet-fixture");
+    const data = await response.json();
+    assert.equal(response.status,200,JSON.stringify(data));
+    return data.events.filter(row=>row.source==="activity_booking");
+  };
+  assert.equal((await call(kioskPath,"a")).status,401);
+  assert.deepEqual((await tabletEvents()).map(row=>[row.sourceId,row.type,row.employeeName]),[[staffId,"longe","Salarié présent"]]);
+  assert.equal((await call(staff+"/"+staffId,"a","PATCH",{employeeId:null})).status,401);
+  assert.equal((await call(staff+"/"+staffId,"admin-fixture","PATCH",{employeeId:2})).status,409);
+  assert.equal((await call(staff+"/"+staffId,"admin-fixture","PATCH",{employeeId:null})).status,200);
+  assert.equal((await tabletEvents())[0].employeeId,null);
+  assert.equal((await call(staff+"/"+staffId,"admin-fixture","PATCH",{employeeId:1})).status,200);
+  assert.equal((await tabletEvents())[0].employeeId,1);
+  await Promise.all(waits);
+  assert.ok(planningBroadcasts.includes("planning"));
   assert.equal((await staffCancel(staffId)).status,200);
+  assert.deepEqual(await tabletEvents(),[]);
 
   const horseId = longeWon ? 2 : 1;
   const owner = longeWon ? "b" : "a";

@@ -44,6 +44,7 @@ export default{
         }
         const activityResponse=await handleActivityBookings(request,url,env,{
           json,cors,readJson,isAdmin,authenticatedUser,parisNow,addIsoDays,allowsSlot:loadActivitySlotRules,calendarRules:loadActivityCalendarRules,
+          notifyPlanning(){ctx.waitUntil(notifyRealtime(env,"planning").catch(error=>console.warn("Actualisation planning",error.message)));},
           notifyBooking({activity,space,date,start,finish,viewer,bookingId,confirmationToken}){
             ctx.waitUntil(sendActivityConfirmationMail(env,bookingId,confirmationToken));
             const title=activity==="longe"?"Nouvelle réservation de longe":"Nouvelle réservation de liberté";
@@ -114,7 +115,7 @@ export default{
           .bind(new Date().toISOString(),new Date().toISOString(),device.id).run();
         const dates=Array.from({length:7},(_,index)=>addIsoDays(week,index));
         const [planning,paddockHoursByDate]=await Promise.all([
-          loadPlanning(env,week),
+          loadPlanning(env,week,false,null,env.ENVIRONMENT==="beta"&&url.searchParams.get("activityBookings")==="1"),
           loadEffectivePaddockHoursForDates(env,dates)
         ]);
         return json({...planning,paddockHoursByDate},200,cors);
@@ -3569,7 +3570,7 @@ async function loadPlanning(env,week,includeRequests=false,horseIds=null,include
       FROM staff_employees e JOIN staff_shifts s ON s.employee_id=e.id
       WHERE e.active=1 AND s.status='work' AND s.work_date>=? AND s.work_date<=date(?, '+6 days')
       ORDER BY e.position,e.name,s.work_date`).bind(week,week).all(),
-    includeActivityBookings ? loadPlanningActivityBookings(env.DB,week,horseIds,parisNow()) : []
+    includeActivityBookings ? loadPlanningActivityBookings(env.DB,week,horseIds,parisNow(),!includeRequests) : []
   ]);
   const paddockHours={};for(const row of hoursResult.results)paddockHours[row.paddock]=JSON.parse(row.schedule_json);
   const availableHorses=horseResult.results.map(row=>({id:Number(row.id),name:row.name,position:Number(row.position)}));

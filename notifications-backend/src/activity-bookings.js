@@ -143,14 +143,18 @@ export function listSpaceActivityBookings(db, activity, space, date) {
     .bind(activity, space, date).all();
 }
 
-export async function loadPlanningActivityBookings(db, week, horseIds, now) {
+export async function loadPlanningActivityBookings(db, week, horseIds, now, staffLongeOnly = false) {
   const horseFilter=horseIds?.length?" AND b.horse_id IN (SELECT value FROM json_each(?))":"";
   const result=await db.prepare(`SELECT b.id,b.activity,b.space,b.date,b.start,b.finish,b.horse_id,
-    b.user_id IS NULL AS backstage,CAST(julianday(b.date)-julianday(?1) AS INTEGER) AS day_index
+    b.user_id IS NULL AS backstage,b.employee_id,e.name AS employee_name,e.color AS employee_color,CAST(julianday(b.date)-julianday(?1) AS INTEGER) AS day_index
     FROM activity_bookings b JOIN planning_week_horses wh ON wh.horse_id=b.horse_id AND wh.week_start=?1
-    WHERE b.date BETWEEN ?1 AND date(?1,'+6 days')${horseFilter} ORDER BY b.date,b.start,b.id`)
+    LEFT JOIN staff_employees e ON e.id=b.employee_id
+    WHERE b.date BETWEEN ?1 AND date(?1,'+6 days')${staffLongeOnly?" AND b.user_id IS NULL AND b.activity='longe'":""}${horseFilter} ORDER BY b.date,b.start,b.id`)
     .bind(week,...(horseIds?.length?[JSON.stringify(horseIds)]:[])).all();
   return result.results.map(row=>({
+    employeeId:row.employee_id,employeeName:row.employee_name,employeeColor:row.employee_color,
+    canAssign:!staffLongeOnly&&Boolean(row.backstage)&&row.activity==="longe"&&
+      (row.date>now.date||(row.date===now.date&&row.finish>now.time)),
     id:`activity:${row.id}`,sourceId:row.id,source:"activity_booking",horseId:row.horse_id,dayIndex:row.day_index,
     type:row.activity,date:row.date,startsAt:row.start,endsAt:row.finish,space:ACTIVITY_SPACES[row.space],
     backstage:Boolean(row.backstage),canCancel:Boolean(row.backstage)&&row.activity==="longe"&&
@@ -200,12 +204,18 @@ function horseDayBooking(db, userId, horseId, date) {
     WHERE o.user_id=? AND b.horse_id=? AND b.date=? LIMIT 1`).bind(userId, horseId, date).first();
 }
 
-export async function insertActivityBooking(db, {activity, space, date, start, finish, userId, horseId, now, revision, capacity, confirmationToken = null}) {
+function employeeWorksOn(employeeParam, dateExpression) {
+  return `EXISTS(SELECT 1 FROM staff_employees e JOIN staff_shifts s ON s.employee_id=e.id
+    WHERE e.id=${employeeParam} AND e.active=1 AND s.work_date=${dateExpression} AND s.status='work')`;
+}
+
+export async function insertActivityBooking(db, {activity, space, date, start, finish, userId, horseId, now, revision, capacity, confirmationToken = null, employeeId = null}) {
   // D1 serializes these writes. Capacity, horse availability and the configuration revision
   // are checked in the same statement that takes the place.
-  return db.prepare(`INSERT INTO activity_bookings(activity,space,date,start,finish,user_id,horse_id,created_at,confirmation_token)
-    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?12
+  return db.prepare(`INSERT INTO activity_bookings(activity,space,date,start,finish,user_id,horse_id,created_at,confirmation_token,employee_id)
+    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?12,?13
     WHERE EXISTS(SELECT 1 FROM activity_booking_settings WHERE activity=?1 AND space=?2 AND revision=?9)
+      AND (?13 IS NULL OR ${employeeWorksOn("?13","?3")})
       AND EXISTS(SELECT 1 FROM planning_horses h WHERE h.id=?7 AND h.status='active'
         AND (?6 IS NULL OR EXISTS(SELECT 1 FROM horse_owners o WHERE o.user_id=?6 AND o.horse_id=h.id)))
       AND NOT EXISTS(SELECT 1 FROM activity_bookings b WHERE b.date=?3 AND (
@@ -229,7 +239,7 @@ export async function insertActivityBooking(db, {activity, space, date, start, f
           AND CAST(strftime('%s', ?4) AS INTEGER) < ends_at + ${WORK_RESERVATION_BUFFER * 60})
       AND (SELECT COUNT(*) FROM activity_bookings b WHERE b.activity=?1 AND b.space=?2
         AND b.date=?3 AND b.start<?5 AND b.finish>?4) < ?10
-    RETURNING id`).bind(activity, space, date, start, finish, userId, horseId, now, revision, capacity, reservationWeekStart(date), confirmationToken).first();
+    RETURNING id`).bind(activity, space, date, start, finish, userId, horseId, now, revision, capacity, reservationWeekStart(date), confirmationToken, employeeId).first();
 }
 
 async function cancelActivityBooking(db, id, viewerId, now, reason = "") {
@@ -312,26 +322,43 @@ async function emailActivityCancellation(env, archived) {
   return status;
 }
 
-async function handleStaffActivity(request, url, env, context, now, cancellation) {
-  const {json, cors, isAdmin, readJson, allowsSlot} = context;
+async function handleStaffActivity(request, url, env, context, now, reservation) {
+  const {json, cors, isAdmin, readJson, allowsSlot, notifyPlanning} = context;
   const reply = (data, status = 200) => json(data, status, cors);
   const fail = (error, status) => reply({error}, status);
   if (!isAdmin(request, env)) return fail("Non autorisé", 401);
 
   const {method} = request;
-  if (cancellation && method === "DELETE") {
+  if (reservation && method === "DELETE") {
     const input = await readJson(request).catch(() => null);
     const reason = typeof input?.reason === "string" ? input.reason.trim() : "";
     if (!reason || reason.length > 500) return fail("Saisissez un motif d’annulation de 1 à 500 caractères.",400);
-    const deleted = await cancelActivityBooking(env.DB, Number(cancellation[1]), null, now, reason);
+    const deleted = await cancelActivityBooking(env.DB, Number(reservation[1]), null, now, reason);
     if (!deleted) return fail("Réservation introuvable ou déjà commencée.",404);
+    notifyPlanning();
     return reply({deleted:true,email:await emailActivityCancellation(env,deleted)});
   }
-  if (cancellation || !["GET","POST"].includes(method)) return fail("Méthode indisponible.", 405);
+  if (reservation && method === "PATCH") {
+    const input = await readJson(request).catch(() => null);
+    const employeeId = input?.employeeId;
+    if (employeeId !== null && (!Number.isSafeInteger(employeeId) || employeeId < 1)) return fail("Salarié invalide.",400);
+    const booking = await env.DB.prepare(`UPDATE activity_bookings SET employee_id=?1
+      WHERE id=?2 AND user_id IS NULL AND activity='longe' AND (date>?3 OR (date=?3 AND finish>?4))
+      AND (?1 IS NULL OR ${employeeWorksOn("?1","activity_bookings.date")}) RETURNING id`)
+      .bind(employeeId,Number(reservation[1]),now.date,now.time).first();
+    if (!booking) return fail("Réservation indisponible ou salarié absent ce jour-là.",409);
+    notifyPlanning();
+    return reply({id:booking.id,employeeId});
+  }
+  if (reservation || !["GET","POST"].includes(method)) return fail("Méthode indisponible.", 405);
 
   const body = method === "POST" ? await readJson(request).catch(() => null) || {} : Object.fromEntries(url.searchParams);
   const {activity = "longe", space, date, start, finish} = body;
   const horseId = method === "GET" ? Number(body.horseId) : body.horseId;
+  const employeeId = method === "POST" ? body.employeeId ?? null : null;
+  if (employeeId !== null && (activity !== "longe" || !Number.isSafeInteger(employeeId) || employeeId < 1)) {
+    return fail("Salarié invalide.",400);
+  }
   if (!validBookingDate(date) || date < now.date) {
     return fail("Choisissez la date du jour ou une date à venir.", 400);
   }
@@ -348,9 +375,16 @@ async function handleStaffActivity(request, url, env, context, now, cancellation
   if (method === "GET") return reply({slots: existing ? [] : slots, alreadyBooked: Boolean(existing)});
   if (existing) return fail("Ce cheval a déjà une réservation de longe ou de liberté pour cette journée.", 409);
   if (!slots.some(slot => slot.start === start && slot.finish === finish)) return fail("Ce créneau n’est plus disponible.", 409);
-  const booking = await insertActivityBooking(env.DB, {activity,space,date,start,finish,horseId,userId:null,
+  const booking = await insertActivityBooking(env.DB, {activity,space,date,start,finish,horseId,userId:null,employeeId,
     now:now.iso,revision:day.revision,capacity:day.capacity});
-  return booking ? reply({id:booking.id}, 201) : fail("Le créneau ou le cheval n’est plus disponible.", 409);
+  if (!booking) {
+    if (employeeId && !await env.DB.prepare(`SELECT ${employeeWorksOn("?1","?2")} AS available`).bind(employeeId,date).first("available")) {
+      return fail("Ce salarié n’est pas prévu ce jour-là.",409);
+    }
+    return fail("Le créneau ou le cheval n’est plus disponible.",409);
+  }
+  if (activity === "longe") notifyPlanning();
+  return reply({id:booking.id},201);
 }
 
 async function listManagedActivities(db, now, history, offset, space, activity) {
@@ -428,13 +462,13 @@ export async function handleActivityBookings(request, url, env, context) {
   const management = pathname === "/api/admin/activity-bookings/management";
   const blocks = pathname === "/api/admin/activity-bookings/blocks";
   const blockRemoval = pathname.match(/^\/api\/admin\/activity-bookings\/blocks\/(\d+)$/);
-  const staffCancellation = pathname.match(/^\/api\/admin\/activity-bookings\/reservations\/(\d+)$/);
+  const staffReservation = pathname.match(/^\/api\/admin\/activity-bookings\/reservations\/(\d+)$/);
   const config = pathname === "/api/activity-bookings";
   const calendar = pathname === "/api/activity-bookings/calendar";
   const bookings = pathname === "/api/activity-bookings/reservations";
   const clientBlocks = pathname === "/api/activity-bookings/blocks";
   const cancellation = pathname.match(/^\/api\/activity-bookings\/reservations\/(\d+)$/);
-  if (!admin && !staff && !staffCancellation && !management && !blocks && !blockRemoval && !config && !calendar && !bookings && !clientBlocks && !cancellation) return null;
+  if (!admin && !staff && !staffReservation && !management && !blocks && !blockRemoval && !config && !calendar && !bookings && !clientBlocks && !cancellation) return null;
 
   const {json, cors, readJson, isAdmin, authenticatedUser, parisNow, addIsoDays, allowsSlot, calendarRules, notifyBooking} = context;
   const reply = (data, status = 200) => json(data, status, cors);
@@ -444,7 +478,7 @@ export async function handleActivityBookings(request, url, env, context) {
   const activity = searchParams.get("activity") || "longe";
   const space = searchParams.get("space");
 
-  if (staff || staffCancellation) return handleStaffActivity(request,url,env,context,now,staffCancellation);
+  if (staff || staffReservation) return handleStaffActivity(request,url,env,context,now,staffReservation);
   if (management || blocks || blockRemoval) {
     if (!isAdmin(request,env)) return fail("Non autorisé",401);
     if (!management) return handleActivityBlocks(request,url,env,context,now,blockRemoval?.[1]);

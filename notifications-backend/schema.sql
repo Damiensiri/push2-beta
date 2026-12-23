@@ -402,6 +402,37 @@ CREATE TABLE IF NOT EXISTS activity_booking_settings (
   PRIMARY KEY(activity, space)
 );
 
+CREATE TABLE IF NOT EXISTS staff_employees (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL COLLATE NOCASE,
+  color TEXT NOT NULL DEFAULT '#F27D2C',
+  active INTEGER NOT NULL DEFAULT 1,
+  position INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_staff_employees_name
+  ON staff_employees(name);
+
+CREATE TABLE IF NOT EXISTS staff_shifts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  employee_id INTEGER NOT NULL REFERENCES staff_employees(id) ON DELETE CASCADE,
+  work_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'work',
+  morning_start TEXT,
+  morning_end TEXT,
+  afternoon_start TEXT,
+  afternoon_end TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(employee_id, work_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_staff_shifts_month
+  ON staff_shifts(work_date, employee_id);
+
 CREATE TABLE IF NOT EXISTS activity_bookings (
   id INTEGER PRIMARY KEY,
   activity TEXT NOT NULL,
@@ -412,6 +443,7 @@ CREATE TABLE IF NOT EXISTS activity_bookings (
   user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
   horse_id INTEGER NOT NULL REFERENCES planning_horses(id) ON DELETE RESTRICT,
   created_at TEXT NOT NULL,
+  employee_id INTEGER REFERENCES staff_employees(id) ON DELETE SET NULL,
   confirmation_token TEXT,
   UNIQUE(activity, space, date, start, horse_id)
 );
