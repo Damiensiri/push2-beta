@@ -175,7 +175,7 @@ function mountPlanner() {
       const time = element("th", `${slot.start}–${slot.finish}`);
       time.scope = "row";
       const availability = element("td");
-      const label = slot.blocked ? "Réservé" : slot.state === "full" ? "Complet" :
+      const label = slot.blocked || slot.state === "full" ? "Complet" :
         `${slot.remaining} place${slot.remaining > 1 ? "s" : ""}`;
       availability.append(element("span", label));
       if (slot.requested) {
