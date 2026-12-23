@@ -47,6 +47,21 @@ test("deux plages programmées laissent 14h30–15h00 sans créneau", () => {
   }
 });
 
+test("la reprise des activités est décalée de 15 minutes après chaque réservation d’espace", () => {
+  const date = "2026-12-21";
+  const settings = {duration:30,periods:[{day:1,start:"14:00",finish:"20:00"}]};
+  const reserved = [{start:"14:00",finish:"17:00"},{start:"18:00",finish:"19:00"}];
+  assert.deepEqual(slotsForDate(settings,date,reserved),[
+    {start:"17:15",finish:"17:45"},{start:"19:15",finish:"19:45"}
+  ]);
+  assert.deepEqual(slotsForDate({...settings,periods:[{day:1,start:"19:30",finish:"20:00"}]},date,reserved),[
+    {start:"19:30",finish:"20:00"}
+  ]);
+  assert.deepEqual(slotsForDate({...settings,periods:[{day:1,start:"23:00",finish:"23:59"}]},date,[
+    {start:"22:00",finish:"23:50"}
+  ]),[]);
+});
+
 test("l’API bêta empêche les doubles prises, contrôle le cheval et applique la disponibilité de l’espace", async t => {
   const mf = new Miniflare({modules:true, script:'export default {fetch(){return new Response("ok")}}',
     d1Databases:{DB:"activity-test"}, compatibilityDate:"2026-07-14"});
@@ -161,9 +176,12 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   await DB.prepare("INSERT INTO work_reservation_weeks(week_start,published_json) VALUES(?,?)")
     .bind(reservationWeekStart(date),JSON.stringify([{space:"manege",date,start:"08:20",finish:"08:40"}])).run();
   await DB.prepare(`INSERT INTO hour_exceptions(date,scope,target_slug,manual_status,opens_at,closes_at,created_at,updated_at)
-    VALUES(?,'work','manege','ferme','09:10','09:30','','')`).bind(date).run();
+    VALUES(?,'work','manege','ferme','09:10','09:25','','')`).bind(date).run();
   dayData = await (await call(query,winner)).json();
-  assert.deepEqual(dayData.slots.map(row => row.state),["unavailable","unavailable","unavailable","available"]);
+  assert.deepEqual(dayData.slots.map(({start,state}) => [start,state]),[["08:55","unavailable"],["09:25","available"]]);
+  const resumed = await call(root+"/reservations","a","POST",{...item,start:"09:25",finish:"09:55"});
+  assert.equal(resumed.status,201);
+  assert.equal((await call(root+"/reservations/"+(await resumed.json()).id,"a","DELETE")).status,200);
   assert.equal((await call(root+"/reservations","a","POST",item)).status,409);
   await DB.prepare(`INSERT INTO hour_exceptions(date,scope,target_slug,manual_status,opens_at,closes_at,created_at,updated_at)
     VALUES(?,'work','manege','ferme','14:00','17:00','','')

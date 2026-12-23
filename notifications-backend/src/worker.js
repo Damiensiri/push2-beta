@@ -2192,9 +2192,9 @@ async function loadPublicStatuses(env,date=new Date(),dateOverride="",includeAct
       const reservedTimes=row.reservationDays?.find(day=>day.date===effectiveDate)?.slots||[];
       current.activityAccess=Object.fromEntries(["liberte","longe"].map(key=>{
         const settings=settingsByActivity.get(space.slug+":"+key);
-        const permitted=activitySlotRule(space,schedule,key,activity?.[key],reservedTimes);
+        const {permits}=activitySlotRule(space,schedule,key,activity?.[key]);
         const dateException=settings&&hasActivityDateException(settings,effectiveDate);
-        const hasSlots=settings&&slotsForDate(settings,effectiveDate).some(slot=>permitted(slot,dateException));
+        const hasSlots=settings&&slotsForDate(settings,effectiveDate,reservedTimes).some(slot=>permits(slot,dateException));
         const unavailable=["ferme","hors-service","reserve"].includes(current.statut_auto);
         const mode=unavailable?"non":hasSlots?"reservation":current[key]==="oui"?"libre":"non";
         return [key,mode];
@@ -2247,11 +2247,10 @@ async function loadActivityCalendarRules(env,activity,dates){
   };
 }
 
-function activitySlotRule(base,schedule,activity,automatic,reservations){
-  if(!base||!isOpenSchedule(schedule))return ()=>false;
+function activitySlotRule(base,schedule,activity,automatic,reservations=[]){
+  if(!base||!isOpenSchedule(schedule))return {reservations,permits:()=>false};
   const space={...base,...spaceProgramFields(schedule,base)};
-  return ({start,finish},dateException=false)=>{
-    if(reservations.some(row=>row.start<finish&&row.finish>start))return false;
+  function permits({start,finish},dateException=false){
     const mode=space[activity];
     if(mode!=="oui"&&mode!=="auto")return false;
     for(let time=timeToMinutes(start);time<timeToMinutes(finish);time++){
@@ -2259,7 +2258,8 @@ function activitySlotRule(base,schedule,activity,automatic,reservations){
       if(mode==="auto"&&!dateException&&effectiveActivityValue(automatic,time)!=="oui")return false;
     }
     return true;
-  };
+  }
+  return {reservations,permits};
 }
 
 function publicSpace(space,schedule,minutes,nextOpening=null,activity=null){
