@@ -20,7 +20,7 @@
 <link rel="stylesheet" href="assets/css/themes/christmas.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/themes/winter.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/themes/spring.css?v=20261117-cours-airy1">
-<link rel="stylesheet" href="assets/css/pages/activity-bookings.css?v=20261221-bulle-activites-beta1">
+<link rel="stylesheet" href="assets/css/pages/activity-bookings.css?v=20261223-choix-activites-beta1">
 </head>
 <body class="app-page activity-page">
 <div class="ambient-stage" aria-hidden="true"></div>
@@ -36,14 +36,14 @@
       <p class="activity-booking-rules">Réservations pour aujourd’hui ou demain. Une réservation par cheval et par jour, longe et liberté confondues.</p>
     </div>
     <fieldset id="activity-filters" class="activity-panel" aria-label="Sélection du créneau" hidden>
-      <label>Espace
+      <label>1. Choisir le lieu
         <select id="activity-space"></select>
       </label>
-      <label>Date
-        <select id="activity-date"></select>
+      <label id="activity-date-step" hidden>2. Choisir la date
+        <select id="activity-date" disabled></select>
       </label>
-      <label>Cheval
-        <select id="activity-horse"><option value="">Choisir un cheval</option></select>
+      <label id="activity-horse-step" hidden>3. Choisir le cheval
+        <select id="activity-horse" disabled></select>
       </label>
     </fieldset>
     <p id="activity-status" role="status"></p>
@@ -62,6 +62,6 @@
     <a class="activity-link" href="mesreservations.html?v=20261221-reservation-cheval-beta1#mes-activites">Mes réservations</a>
   </div>
 </main>
-<script type="module" src="assets/js/pages/activity-bookings.js?v=20261221-tableau-activites-beta1"></script>
+<script type="module" src="assets/js/pages/activity-bookings.js?v=20261223-choix-activites-beta1"></script>
 </body>
 </html>

@@ -43,18 +43,24 @@ function mountPlanner() {
   const space = document.getElementById("activity-space");
   const horse = document.getElementById("activity-horse");
   const filters = document.getElementById("activity-filters");
+  const dateStep = document.getElementById("activity-date-step");
+  const horseStep = document.getElementById("activity-horse-step");
   const timetable = document.getElementById("activity-timetable");
   const list = document.getElementById("activity-slots");
   const status = document.getElementById("activity-status");
   let generation = 0;
   let saving = false;
   let choices = [];
+  let slots = [];
+  let slotNotice = "";
   const requestedSpace = params.get("space");
 
   function setDates(selected) {
     const dates = choices.find(entry => entry.space === space.value)?.dates || [];
-    date.replaceChildren(...dates.map(value => new Option(dateOption.format(new Date(value + "T12:00:00Z")), value)));
+    date.replaceChildren(new Option("Sélectionner une date", ""), ...dates.map(value =>
+      new Option(dateOption.format(new Date(value + "T12:00:00Z")), value)));
     if (dates.includes(selected)) date.value = selected;
+    dateStep.hidden = date.disabled = !space.value;
   }
 
   async function loadCalendar(message = "") {
@@ -66,14 +72,15 @@ function mountPlanner() {
     try {
       const data = await api("/calendar?activity=" + activity);
       if (version !== generation) return;
-      const selectedSpace = space.value || requestedSpace;
+      const selectedSpace = space.value;
       const selectedDate = date.value;
       choices = data.spaces;
-      space.replaceChildren(...choices.map(entry => new Option(spaces[entry.space], entry.space)));
+      const orderedChoices = [...choices].sort((a, b) => Number(b.space === requestedSpace) - Number(a.space === requestedSpace));
+      space.replaceChildren(new Option("Sélectionner un lieu", ""), ...orderedChoices.map(entry =>
+        new Option(spaces[entry.space], entry.space)));
       if (choices.some(entry => entry.space === selectedSpace)) space.value = selectedSpace;
       setDates(selectedDate);
       filters.hidden = !choices.length;
-      space.disabled = choices.length === 1;
       await refresh(message);
     } catch (error) {
       if (version !== generation) return;
@@ -106,61 +113,84 @@ function mountPlanner() {
     if (saving) return;
     const version = ++generation;
     const selected = horse.value;
-    status.textContent = message || "Chargement des créneaux…";
+    slots = [];
+    slotNotice = "";
     timetable.hidden = true;
     list.replaceChildren();
+    horse.replaceChildren(new Option("Sélectionner un cheval", ""));
+    horseStep.hidden = horse.disabled = true;
     if (!date.value) {
-      status.textContent = message || "Aucun créneau à réserver pour le moment.";
+      status.textContent = message || (choices.length ? "" : "Aucun créneau à réserver pour le moment.");
       return;
     }
+    status.textContent = message || "Chargement des chevaux…";
     try {
       const params = new URLSearchParams({activity, space: space.value, date: date.value});
       const data = await api("?" + params);
       if (version !== generation) return;
       const bookableHorses = data.horses.filter(row => !row.alreadyBooked);
-      horse.replaceChildren(new Option("Choisir un cheval", ""), ...data.horses.map(row => {
+      horse.replaceChildren(new Option("Sélectionner un cheval", ""), ...data.horses.map(row => {
         const option = new Option(row.alreadyBooked ? row.name + " · déjà réservé" : row.name, row.id);
         option.disabled = Boolean(row.alreadyBooked);
         return option;
       }));
+      horseStep.hidden = false;
+      horse.disabled = !bookableHorses.length;
       if (bookableHorses.some(row => String(row.id) === selected)) horse.value = selected;
-      else if (bookableHorses.length === 1) horse.value = String(bookableHorses[0].id);
-      const slots = data.slots.filter(slot => ["available", "full"].includes(slot.state));
-      status.textContent = message || (!slots.length ? "Aucun créneau ce jour pour cet espace." :
-        !data.horses.length ? "Aucun cheval actif n’est associé à votre compte." :
+      slots = data.slots.filter(slot => ["available", "full"].includes(slot.state));
+      slotNotice = message || (!data.horses.length ? "Aucun cheval actif n’est associé à votre compte." :
         !bookableHorses.length ? "Vos chevaux ont déjà une réservation pour ce jour." : "");
-      for (const slot of slots) {
-        const row = list.insertRow();
-        const time = element("th", `${slot.start}–${slot.finish}`);
-        time.scope = "row";
-        const availability = element("td");
-        const label = slot.blocked ? "Réservé" : slot.state === "full" ? "Complet" :
-          `${slot.remaining} place${slot.remaining > 1 ? "s" : ""}`;
-        availability.append(element("span", label));
-        if (slot.requested) {
-          const mine = slot.requested === 1 ? "Votre réservation" : `${slot.requested} de vos réservations`;
-          availability.append(element("small", mine));
-        }
-        const action = element("td", "", "activity-timetable-action");
-        if (slot.state === "available") {
-          const button = element("button", "Réserver");
-          button.type = "button";
-          button.setAttribute("aria-label", `Réserver de ${slot.start} à ${slot.finish}`);
-          button.onclick = () => book(slot);
-          action.append(button);
-        }
-        row.append(time, availability, action);
-      }
-      timetable.hidden = !slots.length;
-      setButtons();
+      renderSlots();
     } catch (error) {
       if (version === generation) status.textContent = error.message;
     }
   }
 
-  date.onchange = () => refresh();
-  space.onchange = () => {setDates(date.value); refresh();};
-  horse.onchange = setButtons;
+  function renderSlots() {
+    list.replaceChildren();
+    timetable.hidden = true;
+    status.textContent = slotNotice;
+    if (!horse.value) return;
+    if (!slots.length) {
+      status.textContent = slotNotice || "Aucun créneau ce jour pour cet espace.";
+      return;
+    }
+    for (const slot of slots) {
+      const row = list.insertRow();
+      const time = element("th", `${slot.start}–${slot.finish}`);
+      time.scope = "row";
+      const availability = element("td");
+      const label = slot.blocked ? "Réservé" : slot.state === "full" ? "Complet" :
+        `${slot.remaining} place${slot.remaining > 1 ? "s" : ""}`;
+      availability.append(element("span", label));
+      if (slot.requested) {
+        const mine = slot.requested === 1 ? "Votre réservation" : `${slot.requested} de vos réservations`;
+        availability.append(element("small", mine));
+      }
+      const action = element("td", "", "activity-timetable-action");
+      if (slot.state === "available") {
+        const button = element("button", "Réserver");
+        button.type = "button";
+        button.setAttribute("aria-label", `Réserver de ${slot.start} à ${slot.finish}`);
+        button.onclick = () => book(slot);
+        action.append(button);
+      }
+      row.append(time, availability, action);
+    }
+    timetable.hidden = !slots.length;
+    setButtons();
+  }
+
+  date.onchange = () => {
+    horse.value = "";
+    refresh();
+  };
+  space.onchange = () => {
+    horse.value = "";
+    setDates();
+    refresh();
+  };
+  horse.onchange = renderSlots;
   window.addEventListener("pageshow", event => {
     if (event.persisted) {
       saving = false;
