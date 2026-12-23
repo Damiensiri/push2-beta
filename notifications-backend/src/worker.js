@@ -1,4 +1,4 @@
-import {handleActivityBookings, hasActivityDateException, loadPlanningActivityBookings, resolveActivityCancellationMail, slotsForDate} from "./activity-bookings.js";
+import {handleActivityBookings, hasActivityDateException, loadPlanningActivityBookings, resolveActivityCancellationMail, resolveActivityConfirmationMail, sendActivityConfirmationMail, slotsForDate} from "./activity-bookings.js";
 import {isWorkReservationSpace,reservationWeekStart,validateWorkReservations,loadWorkReservationWeek,saveWorkReservationWeek,loadPublicWorkReservations,applyActiveWorkReservation} from "./work-reservations.js";
 import {handleHorseHealth,processHorseReminders,resolveHealthMail} from './horse-health.js';
 import {validateBookingHorses,bookingHorseInsert,bookingHorseOptions,bookingHorsesJson,paddockLabelSql} from './paddock-horses.js';
@@ -36,12 +36,16 @@ export default{
       if(env.ENVIRONMENT==="beta"){
         if(request.method==="POST"&&url.pathname==="/api/activity-mail/resolve"){
           const input=await readJson(request).catch(()=>null);
-          const data=await resolveActivityCancellationMail(env,input?.id,input?.token);
-          return json(data||{error:"Annulation indisponible"},data?200:404,cors);
+          const confirmation=input?.type==="activity_booking_confirmation";
+          const resolveMail=confirmation?resolveActivityConfirmationMail:resolveActivityCancellationMail;
+          const data=await resolveMail(env,input?.id,input?.token);
+          const error=confirmation?"Réservation indisponible":"Annulation indisponible";
+          return json(data||{error},data?200:404,{...cors,"cache-control":"no-store"});
         }
         const activityResponse=await handleActivityBookings(request,url,env,{
           json,cors,readJson,isAdmin,authenticatedUser,parisNow,addIsoDays,allowsSlot:loadActivitySlotRules,calendarRules:loadActivityCalendarRules,
-          notifyBooking({activity,space,date,start,finish,viewer}){
+          notifyBooking({activity,space,date,start,finish,viewer,bookingId,confirmationToken}){
+            ctx.waitUntil(sendActivityConfirmationMail(env,bookingId,confirmationToken));
             const title=activity==="longe"?"Nouvelle réservation de longe":"Nouvelle réservation de liberté";
             const day=date.split("-").reverse().join("/");
             ctx.waitUntil(sendAdminEventPush(env,title,`${viewer.first_name} · ${space} · ${day} de ${start} à ${finish}`,

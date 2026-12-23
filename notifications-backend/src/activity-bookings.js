@@ -196,11 +196,11 @@ function horseDayBooking(db, userId, horseId, date) {
     WHERE o.user_id=? AND b.horse_id=? AND b.date=? LIMIT 1`).bind(userId, horseId, date).first();
 }
 
-export async function insertActivityBooking(db, {activity, space, date, start, finish, userId, horseId, now, revision, capacity}) {
+export async function insertActivityBooking(db, {activity, space, date, start, finish, userId, horseId, now, revision, capacity, confirmationToken = null}) {
   // D1 serializes these writes. Capacity, horse availability and the configuration revision
   // are checked in the same statement that takes the place.
-  return db.prepare(`INSERT INTO activity_bookings(activity,space,date,start,finish,user_id,horse_id,created_at)
-    SELECT ?1,?2,?3,?4,?5,?6,?7,?8
+  return db.prepare(`INSERT INTO activity_bookings(activity,space,date,start,finish,user_id,horse_id,created_at,confirmation_token)
+    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?12
     WHERE EXISTS(SELECT 1 FROM activity_booking_settings WHERE activity=?1 AND space=?2 AND revision=?9)
       AND EXISTS(SELECT 1 FROM planning_horses h WHERE h.id=?7 AND h.status='active'
         AND (?6 IS NULL OR EXISTS(SELECT 1 FROM horse_owners o WHERE o.user_id=?6 AND o.horse_id=h.id)))
@@ -225,7 +225,7 @@ export async function insertActivityBooking(db, {activity, space, date, start, f
           AND CAST(strftime('%s', ?4) AS INTEGER) < ends_at + ${WORK_RESERVATION_BUFFER * 60})
       AND (SELECT COUNT(*) FROM activity_bookings b WHERE b.activity=?1 AND b.space=?2
         AND b.date=?3 AND b.start<?5 AND b.finish>?4) < ?10
-    RETURNING id`).bind(activity, space, date, start, finish, userId, horseId, now, revision, capacity, reservationWeekStart(date)).first();
+    RETURNING id`).bind(activity, space, date, start, finish, userId, horseId, now, revision, capacity, reservationWeekStart(date), confirmationToken).first();
 }
 
 async function cancelActivityBooking(db, id, viewerId, now, reason = "") {
@@ -241,6 +241,35 @@ async function cancelActivityBooking(db, id, viewerId, now, reason = "") {
     db.prepare(`DELETE FROM activity_bookings WHERE ${criteria}`).bind(...values)
   ]);
   return archived.results.length ? {id:archived.results[0].id,mailToken} : null;
+}
+
+export async function resolveActivityConfirmationMail(env, id, token) {
+  if (!Number.isSafeInteger(id) || id < 1 || typeof token !== "string" || !/^[a-f0-9-]{36}$/.test(token)) return null;
+  const row = await env.DB.prepare(`SELECT ${BOOKING_COLUMNS},u.email,u.first_name AS firstName
+    ${BOOKING_FROM} JOIN users u ON u.id=b.user_id
+    WHERE b.id=? AND b.confirmation_token=? AND julianday(b.created_at)>julianday('now','-10 minutes')`)
+    .bind(id,token).first();
+  if (!row) return null;
+  return {activity:row.activity,space:ACTIVITY_SPACES[row.space],date:row.date,start:row.start,finish:row.finish,
+    horse:row.horse,recipients:[{email:row.email,firstName:row.firstName}]};
+}
+
+export async function sendActivityConfirmationMail(env, id, token) {
+  try {
+    if (!env.MAILER_ENDPOINT) return;
+    const response = await fetch(env.MAILER_ENDPOINT,{
+      method:"POST",headers:{"content-type":"text/plain;charset=UTF-8"},
+      body:JSON.stringify({type:"activity_booking_confirmation",notificationId:id,token}),
+      signal:AbortSignal.timeout(25000)
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok || (!data.sent && !data.duplicate)) throw new Error("Envoi non confirmé");
+  } catch {
+    console.warn("Confirmation d’activité non envoyée",id);
+  } finally {
+    await env.DB.prepare("UPDATE activity_bookings SET confirmation_token=NULL WHERE id=? AND confirmation_token=?")
+      .bind(id,token).run();
+  }
 }
 
 export async function resolveActivityCancellationMail(env, id, token) {
@@ -538,10 +567,11 @@ export async function handleActivityBookings(request, url, env, context) {
     if (!day.slots.some(slot => slot.start === start && slot.finish === finish && slot.state === "available")) {
       return fail("Ce créneau n’est plus disponible.", 409);
     }
+    const confirmationToken = crypto.randomUUID();
     const booking = await insertActivityBooking(env.DB, {activity, space, date, start, finish, userId: viewer.id,
-      horseId, now: now.iso, revision: day.revision, capacity: day.capacity});
+      horseId, now: now.iso, revision: day.revision, capacity: day.capacity, confirmationToken});
     if (booking) {
-      notifyBooking({activity,space:ACTIVITY_SPACES[space],date,start,finish,viewer});
+      notifyBooking({activity,space:ACTIVITY_SPACES[space],date,start,finish,viewer,bookingId:booking.id,confirmationToken});
       return reply({id: booking.id}, 201);
     }
     if (await horseDayBooking(env.DB, viewer.id, horseId, date)) return fail(maxPerHorse, 409);

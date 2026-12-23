@@ -22,7 +22,7 @@ const MAILER_BETA = Object.freeze({
 });
 
 function doGet() {
-  return jsonResponse_({ ok: true, service: "mailer-beta", version: "2026-12-21-activites" });
+  return jsonResponse_({ ok: true, service: "mailer-beta", version: "2026-12-23-confirmation-activites" });
 }
 
 function legacyDoPost_(e) {
@@ -342,6 +342,7 @@ function jsonResponse_(data) {
 function doPost(e) {
   var payload;
   try { payload = readPayload_(e); } catch (error) { return jsonResponse_({ok:false,definitelyNotSent:true,error:String(error.message)}); }
+  if (payload.type === 'activity_booking_confirmation') return activityConfirmationMail_(payload);
   if (payload.type === 'activity_booking_cancelled') return activityCancellationMail_(payload);
   if (payload.type === 'horse_health_reminder') return healthReminderMail_(payload);
   return legacyDoPost_(e);
@@ -406,6 +407,42 @@ function activityCancellationMail_(payload) {
         "Motif : " + booking.reason + "\n\nÉcurie Damien Siri";
       MailApp.sendEmail({to:customer.email,subject,body,name:MAILER_BETA.senderName});
     }
+    remember_(key);
+    return jsonResponse_({ok:true,sent:true});
+  } catch (error) {
+    return jsonResponse_({ok:false,error:"Envoi incomplet ou indisponible"});
+  } finally { try { lock.releaseLock(); } catch (_) {} }
+}
+
+function activityConfirmationMail_(payload) {
+  if (!Number.isInteger(payload.notificationId) || payload.notificationId < 1 ||
+      !/^[a-f0-9-]{36}$/.test(String(payload.token || ""))) {
+    return jsonResponse_({ok:false,error:"Réservation invalide"});
+  }
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+    const key = "activity-confirmation:" + payload.notificationId + ":" + payload.token;
+    if (isDuplicate_(key)) return jsonResponse_({ok:true,duplicate:true});
+    const response = UrlFetchApp.fetch("https://ecurie-notifications-beta.damiensiri-pro.workers.dev/api/activity-mail/resolve", {
+      method:"post",contentType:"application/json",
+      payload:JSON.stringify({id:payload.notificationId,token:payload.token,type:payload.type}),muteHttpExceptions:true
+    });
+    if (response.getResponseCode() !== 200) return jsonResponse_({ok:false,error:"Réservation indisponible"});
+    const booking = JSON.parse(response.getContentText());
+    if (MailApp.getRemainingDailyQuota() <= MAILER_BETA.quotaReserve) {
+      return jsonResponse_({ok:false,error:"Quota email insuffisant"});
+    }
+    const customer = validateCustomer_(booking.recipients[0]);
+    const activity = booking.activity === "longe" ? "longe" : "liberté";
+    const subject = "Confirmation de votre réservation de " + activity;
+    const slot = dateFr_(validDate_(booking.date)) + " de " + booking.start + " à " + booking.finish;
+    const reminder = booking.activity === "longe"
+      ? "\n\nRappel\nPendant votre créneau de longe, les autres cavaliers peuvent continuer à utiliser l’espace pour travailler leur cheval."
+      : "";
+    const body = "Bonjour " + customer.firstName + ",\n\nVotre réservation de " + activity + " pour " + booking.horse +
+      " est confirmée.\n" + booking.space + " · " + slot + reminder + "\n\nÉcurie Damien Siri";
+    MailApp.sendEmail({to:customer.email,subject,body,name:MAILER_BETA.senderName});
     remember_(key);
     return jsonResponse_({ok:true,sent:true});
   } catch (error) {

@@ -97,6 +97,8 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
     VALUES(42,'longe','manege','2000-01-01','08:00','08:30',1,1,'')`).run();
   const migration = await readFile(new URL("../migrations/0037_staff_activity_bookings.sql",import.meta.url),"utf8");
   await DB.batch(migration.split(";").map(sql=>sql.trim()).filter(Boolean).map(sql=>DB.prepare(sql)));
+  const confirmationMigration = await readFile(new URL("../migrations/0039_activity_booking_confirmation.sql",import.meta.url),"utf8");
+  await DB.prepare(confirmationMigration.trim()).run();
   assert.equal((await DB.prepare("SELECT user_id FROM activity_bookings WHERE id=42").first()).user_id,1);
   const date = addIsoDays(parisNow().date,1);
   const day = new Date(date+"T12:00:00Z").getUTCDay() || 7;
@@ -116,8 +118,9 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
     }
     if (target === env.MAILER_ENDPOINT) {
       const job = JSON.parse(options.body);
-      assert.equal(job.type,"activity_booking_cancelled");
-      const response = await call("/api/activity-mail/resolve","", "POST",{id:job.notificationId,token:job.token});
+      const confirmation = job.type === "activity_booking_confirmation";
+      const response = await call("/api/activity-mail/resolve","", "POST",{id:job.notificationId,token:job.token,type:job.type});
+      if (confirmation && response.status === 404) return Response.json({ok:false});
       assert.equal(response.status,200);
       const data = await response.json();
       emails.push({job,data});
@@ -155,6 +158,15 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const winner = attempts[0].status === 201 ? "a" : "b";
   const loser = winner === "a" ? "b" : "a";
   const {id} = await attempts.find(row => row.status === 201).json();
+  await Promise.all(waits);
+  const confirmations = emails.filter(({job})=>job.type==="activity_booking_confirmation");
+  assert.equal(confirmations.length,1);
+  assert.equal(confirmations[0].data.recipients[0].email,winner+"@example.test");
+  assert.equal(confirmations[0].data.activity,"longe");
+  const {job} = confirmations[0];
+  assert.equal((await call("/api/activity-mail/resolve","", "POST",{
+    id:job.notificationId,token:job.token,type:job.type
+  })).status,404);
   const query = root+"?space=manege&date="+date;
   let dayData = await (await call(query,winner)).json();
   assert.equal(dayData.slots[0].state,"full");
@@ -348,7 +360,7 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const cancelledClient = await staffCancel(ownedClientId);
   assert.equal(cancelledClient.status,200);
   assert.equal((await cancelledClient.json()).email,"sent");
-  const email = emails.at(-1);
+  const email = emails.filter(({job})=>job.type==="activity_booking_cancelled").at(-1);
   assert.equal(email.data.reason,reason.reason);
   assert.equal(email.data.recipients[0].email,longeWon ? "a@example.test" : "b@example.test");
   assert.equal((await call("/api/activity-mail/resolve","", "POST",{id:email.job.notificationId,token:email.job.token})).status,404);
