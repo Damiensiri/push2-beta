@@ -47,12 +47,20 @@ test("deux plages programmées laissent 14h30–15h00 sans créneau", () => {
   }
 });
 
-test("la reprise des activités est décalée de 15 minutes après chaque réservation d’espace", () => {
+test("les marges avant et après une réservation dépendent du battement entre les réservations", () => {
   const date = "2026-12-21";
-  const settings = {duration:30,periods:[{day:1,start:"14:00",finish:"20:00"}]};
+  const settings = {duration:30,periods:[{day:1,start:"13:00",finish:"20:00"}]};
   const reserved = [{start:"14:00",finish:"17:00"},{start:"18:00",finish:"19:00"}];
   assert.deepEqual(slotsForDate(settings,date,reserved),[
-    {start:"17:15",finish:"17:45"},{start:"19:15",finish:"19:45"}
+    {start:"13:00",finish:"13:30"},{start:"17:15",finish:"17:45"},{start:"19:15",finish:"19:45"}
+  ]);
+  assert.ok(slotsForDate({...settings,duration:15},date,reserved)
+    .some(slot => slot.start === "17:45" && slot.finish === "18:00"));
+  assert.deepEqual(slotsForDate(settings,date,[reserved[0],{start:"18:15",finish:"19:00"}]),[
+    {start:"13:00",finish:"13:30"},{start:"17:15",finish:"17:45"},{start:"19:15",finish:"19:45"}
+  ]);
+  assert.deepEqual(slotsForDate(settings,date,[reserved[0],{start:"17:00",finish:"19:00"}]),[
+    {start:"13:00",finish:"13:30"},{start:"19:15",finish:"19:45"}
   ]);
   assert.deepEqual(slotsForDate({...settings,periods:[{day:1,start:"19:30",finish:"20:00"}]},date,reserved),[
     {start:"19:30",finish:"20:00"}

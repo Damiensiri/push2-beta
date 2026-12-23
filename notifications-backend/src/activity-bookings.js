@@ -6,6 +6,7 @@ export const ACTIVITY_SPACES = {carriere: "Carrière", manege: "Manège"};
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const BOOKING_DAYS = 2;
 const WORK_RESERVATION_BUFFER = 15;
+const WORK_RESERVATION_SHORT_GAP = 60;
 
 function minute(time) {
   const [hours, minutes] = time.split(":").map(Number);
@@ -95,9 +96,14 @@ export function slotsForDate(settings, date, workReservations = []) {
   const exception = (settings.datedPeriods || []).filter(row => row.date === date);
   const periods = (exception.length ? exception : settings.periods.filter(row => row.day === day))
     .sort((a, b) => a.start.localeCompare(b.start));
-  const reserved = workReservations.map(row => ({
-    start: minute(row.start), finish: minute(row.finish) + WORK_RESERVATION_BUFFER
-  })).sort((a, b) => a.start - b.start);
+  let previousFinish = -Infinity;
+  const reserved = [...workReservations].sort((a, b) => a.start.localeCompare(b.start)).map(row => {
+    const start = minute(row.start);
+    const finish = minute(row.finish);
+    const bufferBefore = start - previousFinish > WORK_RESERVATION_SHORT_GAP ? WORK_RESERVATION_BUFFER : 0;
+    previousFinish = Math.max(previousFinish, finish);
+    return {start: start - bufferBefore, finish: finish + WORK_RESERVATION_BUFFER};
+  });
   const slots = [];
   for (const period of periods) {
     let start = minute(period.start);
@@ -202,10 +208,21 @@ export async function insertActivityBooking(db, {activity, space, date, start, f
         b.horse_id=?7 OR (b.space=?2 AND b.activity<>?1 AND b.start<?5 AND b.finish>?4)))
       AND NOT EXISTS(SELECT 1 FROM activity_booking_blocks b WHERE b.space=?2 AND b.date=?3
         AND b.start<?5 AND b.finish>?4)
-      AND NOT EXISTS(SELECT 1 FROM work_reservation_weeks w, json_each(w.published_json) AS r
-        WHERE w.week_start=?11 AND json_extract(r.value,'$.space')=?2 AND json_extract(r.value,'$.date')=?3
-          AND json_extract(r.value,'$.start')<?5
-          AND CAST(strftime('%s', ?4) AS INTEGER) < strftime('%s', json_extract(r.value,'$.finish')) + ${WORK_RESERVATION_BUFFER * 60})
+      AND NOT EXISTS(
+        WITH reservations AS (
+          SELECT CAST(strftime('%s', json_extract(r.value,'$.start')) AS INTEGER) AS starts_at,
+            CAST(strftime('%s', json_extract(r.value,'$.finish')) AS INTEGER) AS ends_at
+          FROM work_reservation_weeks w, json_each(w.published_json) AS r
+          WHERE w.week_start=?11 AND json_extract(r.value,'$.space')=?2 AND json_extract(r.value,'$.date')=?3
+        ), gaps AS (
+          SELECT starts_at, ends_at, MAX(ends_at) OVER (
+            ORDER BY starts_at,ends_at ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+          ) AS previous_end FROM reservations
+        )
+        SELECT 1 FROM gaps
+        WHERE starts_at - CASE WHEN previous_end IS NULL OR starts_at-previous_end > ${WORK_RESERVATION_SHORT_GAP * 60}
+          THEN ${WORK_RESERVATION_BUFFER * 60} ELSE 0 END < CAST(strftime('%s', ?5) AS INTEGER)
+          AND CAST(strftime('%s', ?4) AS INTEGER) < ends_at + ${WORK_RESERVATION_BUFFER * 60})
       AND (SELECT COUNT(*) FROM activity_bookings b WHERE b.activity=?1 AND b.space=?2
         AND b.date=?3 AND b.start<?5 AND b.finish>?4) < ?10
     RETURNING id`).bind(activity, space, date, start, finish, userId, horseId, now, revision, capacity, reservationWeekStart(date)).first();
