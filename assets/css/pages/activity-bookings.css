@@ -79,7 +79,17 @@
 
 .activity-intro{margin:0;font-size:14px;line-height:1.5}
 .activity-intro a{color:inherit;font-weight:700}
-.activity-sharing-note{display:block;margin-top:8px;font-weight:700}
+.activity-sharing-note{
+  display:block;
+  margin-top:10px;
+  padding:8px 10px;
+  border-radius:10px;
+  background:#bedfff24;
+  color:#fff;
+  text-align:center;
+  font-size:15px;
+  font-weight:700;
+}
 
 .activity-intro[hidden]{display:none}
 
