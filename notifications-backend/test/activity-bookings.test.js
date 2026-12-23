@@ -400,6 +400,19 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.equal(noFreeSlot.required,true);
   assert.ok(noFreeSlot.spaces.every(entry=>entry.slots.length===0));
   assert.equal((await call(tasksPath+"/"+plannedLonge.id,"admin-fixture","PATCH",{longeSpace:null})).status,409);
+  const outsideInput={...manualTask,startsAt:"19:00",endsAt:"19:30",longeOutsideSlot:true};
+  const outsideResponse=await call(tasksPath,"admin-fixture","POST",outsideInput);
+  assert.equal(outsideResponse.status,201);
+  const {task:outsideTask}=await outsideResponse.json();
+  assert.equal(outsideTask.startsAt,"19:00");
+  assert.equal(outsideTask.longeSpace,null);
+  assert.equal((await DB.prepare("SELECT COUNT(*) AS n FROM activity_booking_blocks WHERE planning_task_id=?").bind(outsideTask.id).first()).n,0);
+  assert.equal((await call(tasksPath+"/"+outsideTask.id,"admin-fixture","PATCH",{description:"Longe hors créneau",longeOutsideSlot:true})).status,200);
+  assert.equal((await call(tasksPath+"/"+outsideTask.id,"admin-fixture","DELETE")).status,200);
+  assert.equal((await call(tasksPath+"/batch","admin-fixture","POST",{...outsideInput,dayIndexes:[day-1]})).status,201);
+  const batchTask=await DB.prepare("SELECT id FROM planning_tasks WHERE type='longe' AND id<>?").bind(plannedLonge.id).first();
+  assert.equal((await call(tasksPath+"/"+batchTask.id,"admin-fixture","DELETE")).status,200);
+
 
   assert.ok((await planningSlots(plannedLonge.id)).slots.some(slot=>slot.start===staffSlot.start));
   const publicSlot=await call(root+`?space=manege&date=${date}`,"a");

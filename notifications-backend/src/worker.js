@@ -827,7 +827,7 @@ export default{
           const now=new Date().toISOString();
           if(validated.employeeId&&!await planningEmployeeAvailable(env,validated.employeeId,validated.weekStart,validated.dayIndex))
             return json({error:"Ce salarié ne travaille pas ce jour-là"},409,cors);
-          const reservation=await preparePlanningLongeSave(env,validated,input?.longeSpace,null,null);
+          const reservation=await preparePlanningLongeSave(env,validated,input?.longeSpace,null,null,input?.longeOutsideSlot===true);
           if(reservation.error)return json({error:reservation.error},reservation.status,cors);
           try{
             const insert=env.DB.prepare(`INSERT INTO planning_tasks(week_start,horse_id,day_index,type,description,paddock,starts_at,ends_at,request_id,employee_id,pwa_visible,position,created_at,updated_at)
@@ -849,7 +849,7 @@ export default{
           if(input?.requestId&&days.length>1)return json({error:"Une demande de mise au paddock ne peut être liée qu’à une seule journée"},409,cors);
           const tasks=days.map(dayIndex=>validatePlanningTask({...input,dayIndex}));const invalid=tasks.find(task=>task.error);
           if(invalid)return json({error:invalid.error},400,cors);
-          if(tasks[0].type==="longe"){
+          if(tasks[0].type==="longe"&&input?.longeOutsideSlot!==true){
             const dates=days.map(day=>addIsoDays(tasks[0].weekStart,day));
             const programmed=await programmedTaskLongeSpaces(env.DB,dates,parisNow().date);
             if(dates.some(date=>programmed[date].length)){
@@ -890,10 +890,6 @@ export default{
             const task=await env.DB.prepare("SELECT * FROM planning_tasks WHERE id=? AND week_start=? AND source<>'client'").bind(taskId,week).first();
             if(!task)return json({error:"Tâche introuvable."},404,cors);
             const block=task.type==="longe"?await loadTaskLongeBlock(env.DB,taskId):null;
-            if(task.type==="longe"&&!block&&task.day_index!==dayIndex){
-              const reservation=await preparePlanningLongeSave(env,{type:task.type,weekStart:week,dayIndex},null,null,taskId);
-              if(reservation.error)return json({error:reservation.error},reservation.status,cors);
-            }
             const update=env.DB.prepare("UPDATE planning_tasks SET horse_id=?,day_index=?,position=?,updated_at=? WHERE id=? AND week_start=? AND source<>'client'")
               .bind(horseId,dayIndex,position,new Date().toISOString(),taskId,week);
             if(block){
@@ -922,7 +918,7 @@ export default{
           const current=await env.DB.prepare("SELECT * FROM planning_tasks WHERE id=? AND source<>'client'").bind(Number(adminTask[1])).first();
           if(!current)return json({error:"Tâche introuvable"},404,cors);
           const input=await readJson(request);
-          const edits=["horseId","dayIndex","type","description","paddock","startsAt","endsAt","requestId","employeeId","pwaVisible","longeSpace"].some(key=>input[key]!==undefined);
+          const edits=["horseId","dayIndex","type","description","paddock","startsAt","endsAt","requestId","employeeId","pwaVisible","longeSpace","longeOutsideSlot"].some(key=>input[key]!==undefined);
           if(edits){
             const validated=validatePlanningTask({weekStart:current.week_start,horseId:input.horseId??current.horse_id,
               dayIndex:input.dayIndex??current.day_index,type:input.type??current.type,description:input.description??current.description,
@@ -941,7 +937,7 @@ export default{
               return json({error:"Ce salarié ne travaille pas ce jour-là"},409,cors);
             const block=await loadTaskLongeBlock(env.DB,current.id);
             const space=input.longeSpace===undefined?(block?.space||null):input.longeSpace;
-            const reservation=await preparePlanningLongeSave(env,validated,space,block,current.id);
+            const reservation=await preparePlanningLongeSave(env,validated,space,block,current.id,input.longeOutsideSlot===true);
             if(reservation.error)return json({error:reservation.error},reservation.status,cors);
             try{
               const update=env.DB.prepare(`UPDATE planning_tasks SET horse_id=?,day_index=?,type=?,description=?,paddock=?,starts_at=?,ends_at=?,request_id=?,employee_id=?,pwa_visible=?,updated_at=? WHERE id=?`)
@@ -3609,11 +3605,14 @@ function planningTaskWithLongeSlot(db,id){
     LEFT JOIN staff_employees e ON e.id=t.employee_id WHERE t.id=?`).bind(id).first();
 }
 
-async function preparePlanningLongeSave(env,task,space,previous,taskId){
+async function preparePlanningLongeSave(env,task,space,previous,taskId,outsideSlot=false){
+  if(outsideSlot&&(task.type!=="longe"||space)){
+    return {error:"Choisissez entre une longe sur un créneau et une longe hors créneau.",status:400};
+  }
   const date=addIsoDays(task.weekStart,task.dayIndex);
   const now=parisNow();
   if(space==null||space===""){
-    if(task.type==="longe"){
+    if(task.type==="longe"&&!outsideSlot){
       const programmed=await programmedTaskLongeSpaces(env.DB,[date],now.date);
       if(programmed[date].length)return {error:"Choisissez un créneau de longe pour cette journée.",status:409};
     }
