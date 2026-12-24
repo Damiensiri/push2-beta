@@ -40,6 +40,11 @@ window.WorkReservationPreview=(()=>{
   }
 
   function renderActivityStatus(target, space, activity){
+    if(space.statut_auto==="prevision"){
+      target.textContent="—";
+      target.className="work-activity-status work-activity-neutral";
+      return;
+    }
     const labels={libre:"Accès libre",reservation:"Sur réservation",non:"Non"};
     const mode=space.activityAccess?.[activity]||
       (space[activity]==="oui"&&!["ferme","hors-service","reserve"].includes(space.statut_auto)?"libre":"non");
