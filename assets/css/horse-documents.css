@@ -13,4 +13,13 @@
 .document-row button+button{color:#ffbcb4}
 dialog.document-preview{width:min(94vw,900px);max-width:96vw;padding:0 12px 12px;background:#141820;border:1px solid #ffffff30;border-radius:16px;box-sizing:border-box}
 .document-preview::backdrop{background:#000b}
-.document-preview iframe,.document-preview img{display:block;width:100%;height:72dvh;border:0;object-fit:contain;background:white}
+dialog.document-preview[open]{display:flex;flex-direction:column;height:92dvh;max-height:94dvh;color:#fff;overflow:hidden}
+.document-preview nav:not([hidden]){position:static;display:flex;align-items:center;justify-content:center;gap:4px;padding:0 0 10px;flex-wrap:wrap;font:600 14px system-ui}
+.document-preview nav button{min-width:40px;height:42px;padding:0 6px;font-size:21px}
+.document-preview nav button:nth-child(2){font-size:14px;min-width:62px}
+.document-preview nav span{margin:0 4px;white-space:nowrap}
+.document-preview button:disabled{opacity:.42}
+.document-preview p:empty{display:none}
+.document-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;touch-action:pan-x pan-y;direction:ltr}
+.document-scroll canvas,.document-scroll img{display:block;max-width:none;height:auto;background:white}
+body:has(.document-preview[open]){overflow:hidden}
