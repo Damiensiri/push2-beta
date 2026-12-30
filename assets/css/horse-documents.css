@@ -1,4 +1,4 @@
-#horseDocuments{min-width:0;overflow-wrap:anywhere}
+#horseDocuments{scroll-margin-top:90px;min-width:0;overflow-wrap:anywhere}
 #horseDocuments h3{margin:0 0 12px}
 #horseDocuments details{padding:10px 0}
 #horseDocuments summary{color:#bad29e;cursor:pointer;font-weight:650}

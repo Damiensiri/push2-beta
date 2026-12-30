@@ -62,7 +62,11 @@ export default{
         return json({email:row.email,firstName:row.first_name,horseName:row.horse_name,label:row.label,nextDueOn:row.next_due_on},200,cors);
       }
       const healthResponse=await handleHorseHealth(request,env,{json,cors,readJson,isAdmin,authenticatedUser});if(healthResponse)return healthResponse;
-      const horseResponse=await handleHorses(request,env,{json,cors,readJson,isAdmin,authenticatedUser});
+      const horseResponse=await handleHorses(request,env,{json,cors,readJson,isAdmin,authenticatedUser,
+        onDocumentAdded(horse,key){
+          ctx.waitUntil(notifyHorseDocument(env,horse,key).catch(()=>console.warn("Notification de document indisponible",horse.id)));
+        }
+      });
       if(horseResponse)return horseResponse;
       if(request.method==="GET"&&url.pathname==="/api/health"){
         return json({ok:true,environment:env.ENVIRONMENT||"unknown",pushEnabled:isPushEnabled(env)},200,cors);
@@ -3181,6 +3185,29 @@ function parisClock(date=new Date()){
 function isPushEnabled(env){
   return String(env.PUSH_ENABLED).toLowerCase()==="true"&&
     Boolean(env.ONESIGNAL_APP_ID)&&Boolean(env.ONESIGNAL_REST_API_KEY);
+}
+
+async function notifyHorseDocument(env,horse,documentId){
+  if(!isPushEnabled(env))return;
+  const recipients=await env.DB.prepare(`
+    SELECT DISTINCT s.subscription_id FROM horse_owners o
+    JOIN users u ON u.id=o.user_id AND u.status='active' AND u.role='client'
+    JOIN user_push_subscriptions s ON s.user_id=o.user_id
+    WHERE o.horse_id=?
+      AND NOT EXISTS(SELECT 1 FROM admin_push_subscriptions a WHERE a.subscription_id=s.subscription_id)
+      AND NOT EXISTS(SELECT 1 FROM user_push_preferences p WHERE p.user_id=s.user_id
+        AND p.installation_id=s.installation_id AND p.choice='declined')
+  `).bind(horse.id).all();
+  const ids=recipients.results.map(row=>row.subscription_id).filter(Boolean);
+  if(!ids.length)return;
+  const title="Nouveau document";
+  const message=`Un document est disponible sur la fiche de ${horse.name}.`;
+  const result=await sendOneSignalPush(env,{
+    app_id:env.ONESIGNAL_APP_ID,include_subscription_ids:ids,idempotency_key:documentId,
+    headings:{fr:title,en:title},contents:{fr:message,en:message},
+    url:`https://damiensiri.github.io/push2-beta/mes-chevaux.html?cheval=${horse.id}#horseDocuments`
+  });
+  if(!result.sent)console.warn("Notification de document non confirmée",horse.id);
 }
 
 async function sendRequestedPush(env,alert){

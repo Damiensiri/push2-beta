@@ -116,7 +116,7 @@ async function horseEvents(env,horseId,viewerId,week){
   }:planningEvent(row,viewerId));
 }
 
-export async function handleHorses(request, env, { json, cors, readJson, isAdmin, authenticatedUser }) {
+export async function handleHorses(request, env, { json, cors, readJson, isAdmin, authenticatedUser, onDocumentAdded }) {
   const url = new URL(request.url);
   const admin = url.pathname.startsWith('/api/admin/horses');
   const base = admin ? '/api/admin/horses' : '/api/me/horses';
@@ -201,7 +201,7 @@ export async function handleHorses(request, env, { json, cors, readJson, isAdmin
       .bind(id,...(admin ? [] : [viewer.id])).first();
     if (!row) throw fail('Cheval introuvable',404);
     if (match[2]?.startsWith('/documents')) {
-      return await horseDocuments(request,env.PRODUCT_IMAGES,row,admin,match[3],json,cors);
+      return await horseDocuments(request,env.PRODUCT_IMAGES,row,admin,match[3],json,cors,onDocumentAdded);
     }
     if (!match[2] && method === 'GET') {
       const horse = await publicHorse(env,row,admin);

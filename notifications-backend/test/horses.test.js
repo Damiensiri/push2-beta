@@ -41,10 +41,24 @@ test('fondations chevaux sur D1 : migration, permissions, conservation, concurre
  const env={DB,PRODUCT_IMAGES,REALTIME_HUB,ADMIN_TOKEN:'admin',...config};
  const call=async(path,{method='GET',body,token='admin',headers={}}={})=>{const pending=[];const response=await worker.fetch(new Request('https://test.invalid'+path,{method,headers:{authorization:'Bearer '+token,...(body?{'content-type':'application/json'}:{}),...headers},...(body?{body:JSON.stringify(body)}:{})}),env,{waitUntil:p=>pending.push(p)});await Promise.all(pending);return {status:response.status,data:await response.json()};};
  const created=await call('/api/admin/horses',{method:'POST',body:payload});assert.equal(created.status,201);const id=created.data.id;assert.ok(id>99);
- await t.test('documents privés par cheval et par propriétaire',async()=>{
+ await t.test('documents privés par cheval et par propriétaire',async context=>{
+   for(const name of ['0009_paddock_push_reminders.sql','0010_backstage_push.sql','0011_push_installations.sql','0035_push_preferences.sql'])
+     await execute(DB,await read(name));
+   await execute(DB,`INSERT INTO user_push_subscriptions(subscription_id,user_id,installation_id,created_at,updated_at) VALUES
+     ('owner1',1,'phone','now','now'),('owner2',2,'phone','now','now'),('other',3,'phone','now','now'),
+     ('refused',1,'tablet','now','now'),('adminDevice',2,'tablet','now','now');
+     INSERT INTO user_push_preferences VALUES(1,'tablet','declined','now');
+     INSERT INTO admin_push_subscriptions VALUES('adminDevice','now','now');`);
+   const sent=[],pending=[],original=globalThis.fetch;
+   context.mock.method(globalThis,'fetch',async(url,options)=>{
+     if(url!=='https://api.onesignal.com/notifications')return original(url,options);
+     sent.push(JSON.parse(options.body));
+     return Response.json({id:'demo',recipients:2});
+   });
+   const pushEnv={...env,PUSH_ENABLED:'true',ONESIGNAL_APP_ID:'demo',ONESIGNAL_REST_API_KEY:'demo'};
    const base='/api/admin/horses/'+id+'/documents', own=base.replace('/admin/','/me/');
    const send=(path,token,method='GET',body)=>worker.fetch(new Request('https://test.invalid'+path,{
-     method,body,headers:{authorization:'Bearer '+token,'if-match':'1'}}),env,{waitUntil(){}});
+     method,body,headers:{authorization:'Bearer '+token,'if-match':'1'}}),pushEnv,{waitUntil(p){pending.push(p);}});
    const form=new FormData();
    form.set('category','Ordonnance');form.set('title','Visite été');
    form.set('file',new Blob(['fake'],{type:'application/pdf'}),'x.pdf');
@@ -54,6 +68,13 @@ test('fondations chevaux sur D1 : migration, permissions, conservation, concurre
    const uploaded=await send(base,'admin','POST',form);
    assert.equal(uploaded.status,201);
    const key=(await uploaded.json()).id;
+   await Promise.all(pending);
+   assert.equal(sent.length,1);
+   assert.deepEqual(sent[0].include_subscription_ids.sort(),['owner1','owner2']);
+   assert.equal(sent[0].idempotency_key,key);
+   assert.equal(sent[0].url,'https://damiensiri.github.io/push2-beta/mes-chevaux.html?cheval='+id+'#horseDocuments');
+   assert.match(sent[0].contents.fr,/Tornado/);
+   assert.doesNotMatch(JSON.stringify(sent[0]),/Visite été|Ordonnance/);
    const list=await (await send(own,'client1')).json();
    assert.equal(list.documents[0].title,'Visite été');
    const path=own+'/'+key;
@@ -69,6 +90,8 @@ test('fondations chevaux sur D1 : migration, permissions, conservation, concurre
    await DB.prepare("INSERT INTO horse_owners(horse_id,user_id,created_at) VALUES(?,1,'now')").bind(id).run();
    assert.equal((await send(base+'/'+key,'admin','DELETE')).status,200);
    assert.equal((await send(path,'client2')).status,404);
+   await Promise.all(pending);
+   assert.equal(sent.length,1);
  });
  assert.deepEqual((await DB.prepare('SELECT horse_id,user_id FROM horse_owners ORDER BY user_id').all()).results,[{horse_id:id,user_id:1},{horse_id:id,user_id:2}]);
  await t.test('aucune fusion des homonymes et pas de création partielle pour propriétaire invalide',async()=>{assert.equal((await call('/api/admin/horses',{method:'POST',body:payload})).status,201);const n=(await DB.prepare('SELECT COUNT(*) n FROM planning_horses').first()).n;assert.equal((await call('/api/admin/horses',{method:'POST',body:{...payload,ownerIds:[1,999]}})).status,400);assert.equal((await DB.prepare('SELECT COUNT(*) n FROM planning_horses').first()).n,n);});

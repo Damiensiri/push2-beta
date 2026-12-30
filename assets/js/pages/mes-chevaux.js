@@ -19,6 +19,22 @@ async function saveActivity(event){event.preventDefault();if(busy)return;busy=tr
 async function removeActivity(id){if(!confirm('Supprimer cette activité personnelle ?'))return;try{await api(`/api/me/horses/${current.id}/planning/tasks/${id}`,{method:'DELETE'});await openHorse(current.id)}catch(error){status(error.message,true)}}
 function back(){if(!$('horseDetail').hidden){$('horseDetail').hidden=true;$('horseList').hidden=false;$('pageTitle').textContent=horses.length===1?'MON CHEVAL':'MES CHEVAUX';current=null;status('')}else location.href='index.html'}
 $('ownerPhotoFile').onchange=async()=>{const file=$('ownerPhotoFile').files[0];if(!file||!current)return;const horse=current;$('ownerPhotoFile').disabled=true;status('Préparation de la photo…');try{const prepared=await HorsePhoto.prepare(file);status('Enregistrement de la photo…');const result=await api(`/api/me/horses/${horse.id}/photo`,{method:'PUT',headers:{'content-type':prepared.type,'if-match':String(horse.photoVersion)},body:prepared});horse.photo=result.photo;horse.photoVersion=result.version;const item=horses.find(h=>h.id===horse.id);if(item){item.photo=result.photo;item.hasPhoto=true;$('horseList').replaceChildren(...horses.map(horseCard))}if(current?.id===horse.id)photo($('horsePhoto'),$('horsePhotoFallback'),result.photo,horse.name);status('Photo enregistrée.')}catch(error){status(error.message,true)}finally{$('ownerPhotoFile').disabled=false;$('ownerPhotoFile').value=''}};
-$('backBtn').onclick=back;$('previousWeek').onclick=()=>{week=shift(week,-7);openHorse(current.id)};$('nextWeek').onclick=()=>{week=shift(week,7);openHorse(current.id)};$('newActivity').onclick=()=>openActivity();$('closeActivity').onclick=()=>$('activityDialog').close();$('activityForm').onsubmit=saveActivity;$('activityDialog').addEventListener('cancel',event=>{if(busy)event.preventDefault()});loadList();
+$('backBtn').onclick=back;$('previousWeek').onclick=()=>{week=shift(week,-7);openHorse(current.id)};$('nextWeek').onclick=()=>{week=shift(week,7);openHorse(current.id)};$('newActivity').onclick=()=>openActivity();$('closeActivity').onclick=()=>$('activityDialog').close();$('activityForm').onsubmit=saveActivity;$('activityDialog').addEventListener('cancel',event=>{if(busy)event.preventDefault()});
+async function start(){
+  const target=new URL(location.href);
+  const id=Number(target.searchParams.get('cheval'));
+  await loadList();
+  if(target.hash!=='#horseDocuments'||!Number.isSafeInteger(id)||id<1||current)return;
+  if(!horses.some(h=>Number(h.id)===id)){
+    if(!$('status').textContent)status('Cette fiche n’est plus disponible.',true);
+    return;
+  }
+  await openHorse(id);
+  if(Number(current?.id)===id){
+    $('horseDocuments').scrollIntoView({block:'start'});
+    history.replaceState(null,'',location.pathname);
+  }
+}
+start();
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&current&&!busy&&!$('activityDialog').open)openHorse(current.id)});
 })();

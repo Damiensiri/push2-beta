@@ -5,7 +5,7 @@ const types = {
   'image/png': [137,80,78,71,13,10,26,10]
 };
 
-export async function horseDocuments(request, bucket, horse, admin, id, json, cors) {
+export async function horseDocuments(request, bucket, horse, admin, id, json, cors, onDocumentAdded) {
   const headers = {...cors, 'cache-control':'private, no-store'};
   const error = (message,status=400) => json({error:message},status,headers);
   const prefix = 'horse-documents/'+horse.id+'/';
@@ -51,6 +51,7 @@ export async function horseDocuments(request, bucket, horse, admin, id, json, co
     const key = crypto.randomUUID();
     await bucket.put(prefix+key,bytes,{customMetadata:{category,title},
       httpMetadata:{contentType:file.type,cacheControl:'private, no-store'}});
+    onDocumentAdded?.(horse,key);
     return json({id:key},201,headers);
   }
   return error('Méthode non autorisée',405);
