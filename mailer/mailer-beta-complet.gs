@@ -22,7 +22,7 @@ const MAILER_BETA = Object.freeze({
 });
 
 function doGet() {
-  return jsonResponse_({ ok: true, service: "mailer-beta", version: "2026-12-23-confirmation-activites" });
+  return jsonResponse_({ ok: true, service: "mailer-beta", version: "2026-12-30-documents" });
 }
 
 function legacyDoPost_(e) {
@@ -342,6 +342,7 @@ function jsonResponse_(data) {
 function doPost(e) {
   var payload;
   try { payload = readPayload_(e); } catch (error) { return jsonResponse_({ok:false,definitelyNotSent:true,error:String(error.message)}); }
+  if (payload.type === 'horse_document') return documentMail_(payload);
   if (payload.type === 'activity_booking_confirmation') return activityConfirmationMail_(payload);
   if (payload.type === 'activity_booking_cancelled') return activityCancellationMail_(payload);
   if (payload.type === 'horse_health_reminder') return healthReminderMail_(payload);
@@ -448,4 +449,36 @@ function activityConfirmationMail_(payload) {
   } catch (error) {
     return jsonResponse_({ok:false,error:"Envoi incomplet ou indisponible"});
   } finally { try { lock.releaseLock(); } catch (_) {} }
+}
+
+function documentMail_(payload) {
+  const token = String(payload.token || "");
+  if (!/^[a-f0-9-]{36}$/.test(token)) return jsonResponse_({ok:false});
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+    const key = "horse-document:" + token;
+    if (isDuplicate_(key)) return jsonResponse_({ok:true,duplicate:true});
+    const response = UrlFetchApp.fetch("https://ecurie-notifications-beta.damiensiri-pro.workers.dev/api/horse-document-mail/resolve", {
+      method:"post",contentType:"application/json",payload:JSON.stringify({token}),muteHttpExceptions:true
+    });
+    if (response.getResponseCode() !== 200) return jsonResponse_({ok:false});
+    const data = JSON.parse(response.getContentText());
+    if (!data.recipients.length) return jsonResponse_({ok:true,noRecipient:true});
+    if (MailApp.getRemainingDailyQuota() - data.recipients.length < MAILER_BETA.quotaReserve) return jsonResponse_({ok:false});
+    const link = "https://damiensiri.github.io/push2-beta/mes-chevaux.html?cheval=" + data.horseId + "#horseDocuments";
+    remember_(key);
+    let count = 0;
+    for (const recipient of data.recipients) {
+      try {
+        const customer = validateCustomer_(recipient);
+        if (/[,;<>]/.test(customer.email)) continue;
+        const body = "Bonjour" + (customer.firstName ? " " + customer.firstName : "") + ",\n\nUn nouveau document est disponible sur la fiche de " + clean_(data.horse) + ".\n\nConnectez-vous à votre espace client pour le consulter ou le télécharger.\n" + link + "\n\nÉcurie Damien Siri";
+        MailApp.sendEmail({to:customer.email,subject:"Nouveau document dans votre espace client",body,name:MAILER_BETA.senderName});
+        count++;
+      } catch (_) {}
+    }
+    return jsonResponse_({ok:count===data.recipients.length,sent:count>0});
+  } catch (_) { return jsonResponse_({ok:false}); }
+  finally { try { lock.releaseLock(); } catch (_) {} }
 }

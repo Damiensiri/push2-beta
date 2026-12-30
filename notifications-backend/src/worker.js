@@ -1,3 +1,4 @@
+import {sendDocumentMail,resolveDocumentMail} from './horse-document-mail.js';
 import {loadTaskLongeBlock, loadTaskLongeSlots, programmedTaskLongeSpaces, taskLongeSlotConflict, unchangedTaskLongeBlock, validTaskLongeSpace, writeTaskLongeBlock} from "./planning-longe-slot.js";
 import {handleActivityBookings, hasActivityDateException, loadPlanningActivityBookings, resolveActivityCancellationMail, resolveActivityConfirmationMail, sendActivityConfirmationMail, slotsForDate} from "./activity-bookings.js";
 import {isWorkReservationSpace,reservationWeekStart,validateWorkReservations,loadWorkReservationWeek,saveWorkReservationWeek,loadPublicWorkReservations,applyActiveWorkReservation} from "./work-reservations.js";
@@ -56,6 +57,11 @@ export default{
         });
         if(activityResponse)return activityResponse;
       }
+      if(url.pathname==='/api/horse-document-mail/resolve'&&request.method==='POST'){
+        const input=await readJson(request);
+        const data=await resolveDocumentMail(env,input?.token);
+        return json(data||{error:'Envoi indisponible'},data?200:404,{...cors,'cache-control':'no-store'});
+      }
       if(url.pathname==='/api/horse-mail/resolve'&&request.method==='POST'){
         const input=await readJson(request),row=await resolveHealthMail(env,Number(input?.id),input?.token);
         if(!row)return json({error:'Rappel non disponible'},404,cors);
@@ -64,6 +70,7 @@ export default{
       const healthResponse=await handleHorseHealth(request,env,{json,cors,readJson,isAdmin,authenticatedUser});if(healthResponse)return healthResponse;
       const horseResponse=await handleHorses(request,env,{json,cors,readJson,isAdmin,authenticatedUser,
         onDocumentAdded(horse,key){
+          ctx.waitUntil(sendDocumentMail(env,horse.id,key).catch(()=>console.warn("E-mail de document non confirmé",horse.id)));
           ctx.waitUntil(notifyHorseDocument(env,horse,key).catch(()=>console.warn("Notification de document indisponible",horse.id)));
         }
       });
