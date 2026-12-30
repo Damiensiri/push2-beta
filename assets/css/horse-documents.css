@@ -23,3 +23,19 @@ dialog.document-preview[open]{display:flex;flex-direction:column;height:92dvh;ma
 .document-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;touch-action:pan-x pan-y;direction:ltr}
 .document-scroll canvas,.document-scroll img{display:block;max-width:none;height:auto;background:white}
 body:has(.document-preview[open]){overflow:hidden}
+@media (max-width: 760px), (pointer: coarse) {
+  dialog.document-preview[open] {
+    --viewer-top: calc(var(--safe-top, env(safe-area-inset-top, 0px)) + 12px);
+    --viewer-bottom: calc(var(--safe-bottom, env(safe-area-inset-bottom, 0px)) + 10px);
+    position: fixed;
+    inset: var(--viewer-top) 0 auto;
+    margin: 0 auto;
+    height: calc(100dvh - var(--viewer-top) - var(--viewer-bottom));
+    max-height: none;
+    max-width: calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 16px);
+  }
+  dialog.document-preview[open] > div:first-child { flex-shrink: 0; padding-top: 12px; }
+}
+@media (display-mode: standalone) and (orientation: portrait) and (max-width: 500px) {
+  dialog.document-preview[open] { --viewer-top: calc(max(54px, var(--safe-top, env(safe-area-inset-top, 0px))) + 12px); }
+}
