@@ -1,3 +1,4 @@
+import {horseDocuments} from './horse-documents.js';
 import {healthDueSql,prepareHorseNotifications} from './horse-health.js';
 import { AwsClient } from 'aws4fetch';
 
@@ -160,7 +161,7 @@ export async function handleHorses(request, env, { json, cors, readJson, isAdmin
       return json({ id: result[0].results[0].id, version:1 }, 201, cors);
     }
     const taskMatch=url.pathname.slice(base.length).match(/^\/(\d+)\/planning\/tasks(?:\/(\d+))?$/);
-    const match = url.pathname.slice(base.length).match(/^\/(\d+)(\/photo)?$/);
+    const match = url.pathname.slice(base.length).match(/^\/(\d+)(\/photo|\/documents(?:\/([a-f0-9-]{36}))?)?$/);
     if(!admin&&taskMatch){
       const id=Number(taskMatch[1]),taskId=taskMatch[2]?Number(taskMatch[2]):null;
       const horse=await env.DB.prepare(`SELECT id FROM planning_horses h WHERE h.id=? AND h.status='active'
@@ -199,6 +200,9 @@ export async function handleHorses(request, env, { json, cors, readJson, isAdmin
     const row = await env.DB.prepare(`SELECT h.*,${healthDueSql} AS health_due_json FROM planning_horses h WHERE h.id=?${admin ? '' : ' AND EXISTS(SELECT 1 FROM horse_owners o WHERE o.horse_id=h.id AND o.user_id=?)'}`)
       .bind(id,...(admin ? [] : [viewer.id])).first();
     if (!row) throw fail('Cheval introuvable',404);
+    if (match[2]?.startsWith('/documents')) {
+      return await horseDocuments(request,env.PRODUCT_IMAGES,row,admin,match[3],json,cors);
+    }
     if (!match[2] && method === 'GET') {
       const horse = await publicHorse(env,row,admin);
       if (admin) horse.owners = await ownersFor(env,id);

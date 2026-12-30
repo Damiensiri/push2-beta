@@ -15,7 +15,7 @@
 <link rel="stylesheet" href="assets/css/themes/winter.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/themes/spring.css?v=20261117-cours-airy1">
 <link rel="stylesheet" href="assets/css/pages/mes-chevaux.css?v=20261117-cours-airy1">
-<link rel="stylesheet" href="assets/css/horse-health.css?v=20261117-cours-airy1"><script src="assets/js/horse-health.js?v=20261117-cours-airy1"></script><script src="assets/js/horse-photo.js?v=20261117-cours-airy1"></script></head>
+<link rel="stylesheet" href="assets/css/horse-health.css?v=20261117-cours-airy1"><script src="assets/js/horse-health.js?v=20261117-cours-airy1"></script><script src="assets/js/horse-photo.js?v=20261117-cours-airy1"></script><link rel="stylesheet" href="assets/css/horse-documents.css?v=20261230"><script src="assets/js/horse-documents.js?v=20261230"></script></head>
 <body class="app-page horses-page">
 <div class="ambient-stage" aria-hidden="true"></div>
 <div class="page" id="page">
@@ -29,7 +29,7 @@
         <div><p class="horse-kicker">Ma fiche cheval</p><h2 id="horseName"></h2><p id="horseBirth" class="horse-muted"></p><label class="horse-photo-upload" title="Photos jusqu’à 20 Mo · compression automatique"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h4l2-3h4l2 3h4v13H4z"/><circle cx="12" cy="13" r="4"/></svg><span>Modifier la photo</span><input id="ownerPhotoFile" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" aria-label="Modifier la photo du cheval"></label></div>
       </article>
       <article id="horseNotes" class="horse-panel" hidden><h3>Informations</h3><p></p></article>
-      <section id="horseHealth" class="horse-panel horse-health-summary"></section>
+      <section hidden id="horseDocuments" class="horse-panel"></section><section id="horseHealth" class="horse-panel horse-health-summary"></section>
 <section class="horse-panel planning-panel">
         <div class="week-heading"><button id="previousWeek" type="button" aria-label="Semaine précédente">‹</button><div><div class="planning-title"><span>Planning</span><details class="planning-info"><summary aria-label="Informations sur le planning" title="Informations sur le planning">i</summary><p><strong>Planning personnel</strong>Les cours, concours, activités « Propriétaire », réservations de paddock et demandes de mise au paddock s’affichent automatiquement. L’affichage des autres activités dépend de votre type de pension.</p></details></div><strong id="weekLabel"></strong></div><button id="nextWeek" type="button" aria-label="Semaine suivante">›</button></div>
         <div id="eventList" class="event-days"></div>
@@ -50,6 +50,6 @@
     <button id="saveActivity" class="primary-action" type="submit">Enregistrer</button>
   </form>
 </dialog>
-<script src="assets/js/pages/mes-chevaux.js?v=20261117-cours-airy1"></script>
+<script src="assets/js/pages/mes-chevaux.js?v=20261230-docs"></script>
 </body>
 </html>

@@ -1,0 +1,16 @@
+#horseDocuments{min-width:0;overflow-wrap:anywhere}
+#horseDocuments h3{margin:0 0 12px}
+#horseDocuments details{padding:10px 0}
+#horseDocuments summary{color:#bad29e;cursor:pointer;font-weight:650}
+#horseDocuments input{min-width:0;width:100%}
+#horseDocuments p{font-size:14px;line-height:1.45;margin:6px 0;opacity:.88}
+#horseDocuments p:empty{display:none}
+.document-row,.document-preview div{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 0;justify-content:space-between}
+.document-row{border-top:1px solid #ffffff30}
+.document-row div{flex:1 1 165px;min-width:0}
+.document-row small{display:block;opacity:.8;margin-top:4px}
+.document-row button,.document-preview button,.document-preview a{font:600 14px system-ui;cursor:pointer;padding:11px 14px;border:1px solid #ffffff42;color:white;background:#ffffff16;border-radius:12px;text-decoration:none}
+.document-row button+button{color:#ffbcb4}
+dialog.document-preview{width:min(94vw,900px);max-width:96vw;padding:0 12px 12px;background:#141820;border:1px solid #ffffff30;border-radius:16px;box-sizing:border-box}
+.document-preview::backdrop{background:#000b}
+.document-preview iframe,.document-preview img{display:block;width:100%;height:72dvh;border:0;object-fit:contain;background:white}
