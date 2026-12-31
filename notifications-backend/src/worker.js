@@ -759,6 +759,12 @@ export default{
           return json({deleted:true},200,cors);
         }
 
+        if(request.method==="GET"&&url.pathname==="/api/admin/control-day"&&env.ENVIRONMENT==="beta"){
+          const date=validIsoDate(url.searchParams.get("date"));
+          if(!date||!Number.isFinite(Date.parse(date))||addIsoDays(date,0)!==date)return json({error:"Date invalide"},400,cors);
+          return json(await controlDay(env,date),200,cors);
+        }
+
         if(request.method==="GET"&&url.pathname==="/api/admin/operations"){
           return json(await loadOperations(env),200,cors);
         }
@@ -2523,6 +2529,74 @@ function publicSchedule(row){
   const closedIntervals=normalizeClosedIntervals(row.closed_intervals);
   if(closedIntervals.length)value.closedIntervals=closedIntervals;
   return value;
+}
+
+// Intervals in local minutes. Split at actual schedule boundaries, including partial closures.
+function controlRanges(schedule,manual,options={}){
+  if(!isOpenSchedule(schedule))return [];
+  const cuts=[0,1440,schedule.opens_at,schedule.closes_at,
+    ...normalizeClosedIntervals(schedule.closed_intervals).flatMap(x=>[x.open,x.close]),
+    ...Object.values(options).flatMap(x=>[x.startsAt,x.endsAt])];
+  const points=[...new Set(cuts.map(x=>typeof x==="number"?x:timeToMinutes(x)).filter(x=>x!==null))].sort((a,b)=>a-b);
+  const ranges=[];
+  for(const [i,start] of points.slice(0,-1).entries()){
+    if(calculateStatus(manual.manual_status,schedule,start)!=="ouvert")continue;
+    for(const [kind,key] of ["open","longe","liberte"].entries()){
+      if(kind&&manual[key]!=="oui"&&!(manual[key]==="auto"&&effectiveActivityValue(options[key],start)==="oui"))continue;
+      const previous=ranges.find(r=>r.kind===kind&&r.end===start);
+      if(previous)previous.end=points[i+1];
+      else ranges.push({kind,start,end:points[i+1]});
+    }
+  }
+  return ranges;
+}
+
+async function controlDay(env,date){
+  const day=dayNumberFromIsoDate(date),week=reservationWeekStart(date);
+  const [general,schedules,paddocks,options,base,work,tasks,bookings,parks]=await Promise.all([
+    loadEffectiveGeneralSchedules(env,date),loadEffectiveSpaceSchedulesUncached(env,date),
+    loadEffectivePaddockHours(env,date),loadEffectiveActivityOptions(env,date),
+    env.DB.prepare("SELECT slug,manual_status,longe,liberte FROM spaces WHERE slug IN ('carriere','manege')").all(),
+    env.DB.prepare("SELECT published_json FROM work_reservation_weeks WHERE week_start=?").bind(week).first(),
+    env.DB.prepare(`SELECT t.type,t.description,t.paddock,t.starts_at AS start,t.ends_at AS finish,
+      h.name AS horse,h.id AS horseId,t.completed_at IS NOT NULL AS done,b.space
+      FROM planning_tasks t JOIN planning_horses h ON h.id=t.horse_id
+      LEFT JOIN activity_booking_blocks b ON b.planning_task_id=t.id
+      LEFT JOIN paddock_requests r ON r.id=t.request_id
+      WHERE t.week_start=? AND t.day_index=? AND t.source<>'client'
+      AND (r.id IS NULL OR r.status IN ('accepted','completed'))`).bind(week,day-1).all(),
+    env.DB.prepare(`SELECT b.activity AS type,b.space,b.start,b.finish,h.name AS horse,h.id AS horseId
+      FROM activity_bookings b JOIN planning_horses h ON h.id=b.horse_id WHERE b.date=?1
+      UNION ALL SELECT 'blocage',space,start,finish,NULL,NULL FROM activity_booking_blocks
+      WHERE date=?1 AND planning_task_id IS NULL`).bind(date).all(),
+    env.DB.prepare(`SELECT r.paddock AS space,r.time AS start,r.duration,
+      COALESCE(NULLIF(trim(u.first_name||' '||u.last_name),''),r.name) AS client,
+      ${bookingHorsesJson} AS horses FROM paddock_reservations r LEFT JOIN users u ON u.id=r.user_id WHERE r.date=?`).bind(date).all()
+  ]);
+  const hours={general:controlRanges(general.find(r=>Number(r.day)===day),{manual_status:"ouvert"})};
+  for(const s of base.results){
+    const row=schedules.find(r=>r.space_slug===s.slug&&Number(r.day)===day);
+    hours[s.slug]=row?controlRanges(row,{...s,...spaceProgramFields(row,s)},options[s.slug]):[];
+  }
+  for(const slug of ["maison","grande","beudot"]){
+    const p=paddocks[slug]?.[DAY_NAMES[day]];
+    hours[slug]=!p||p.closed?[]:controlRanges({opens_at:p.open,closes_at:p.close,closed_intervals:p.closedIntervals},{manual_status:"ouvert"});
+  }
+  const events=[
+    ...JSON.parse(work?.published_json||"[]").filter(x=>x.date===date).map(({space,start,finish})=>({space,start,finish,type:"reserve"})),
+    ...bookings.results,
+    ...parks.results.map(r=>({...r,horses:JSON.parse(r.horses),type:/^blocage/i.test(r.client)?"blocage":"paddock"})),
+    ...tasks.results.map(({description,paddock,...t})=>{
+      const tag=/^\[(Carrière|Manège)\]/u.exec(description||"")?.[1];
+      if(t.type==="paddock")t.space={"maison":"maison","grande voie":"grande","beudot":"beudot"}[paddock?.toLowerCase()];
+      if(["cours","travail"].includes(t.type)&&tag)t.space=tag==="Carrière"?"carriere":"manege";
+      return {...t,task:true};
+    })
+  ].map(e=>{
+    const start=timeToMinutes(e.start);
+    return {...e,start,end:e.duration&&start!==null?start+Number(e.duration):timeToMinutes(e.finish)};
+  });
+  return {date,hours,events};
 }
 
 async function loadOperations(env){

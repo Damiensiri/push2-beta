@@ -149,6 +149,26 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const call = (path, key, method = "GET", data, bindings = env) => worker.fetch(new Request("https://fixture.invalid"+path,{
     method, headers: {authorization:"Bearer "+key, "content-type":"application/json"}, ...(data ? {body:JSON.stringify(data)} : {})
   }),bindings,{waitUntil(promise){waits.push(promise);}});
+  await t.test("centre de contrôle bêta : cours localisé, créneaux publiés et accès admin",async()=>{
+    const url="/api/admin/control-day?date="+date;
+    assert.equal((await call(url,"a")).status,401);
+    const monday=reservationWeekStart(date);
+    await DB.prepare("INSERT INTO work_reservation_weeks(week_start,draft_json,published_json) VALUES(?,?,?)")
+      .bind(monday,"[]",JSON.stringify([{date,space:"manege",start:"15:00",finish:"16:00"}])).run();
+    await DB.prepare("INSERT INTO planning_tasks(week_start,horse_id,day_index,type,description,starts_at,ends_at,created_at,updated_at) VALUES(?,1,?,'cours','[Manège] leçon','15:00','16:00','','')").bind(monday,day-1).run();
+    try{
+      const response=await call(url,"admin-fixture");
+      const data=await response.json();
+      assert.equal(response.status,200,JSON.stringify(data));
+      assert.ok(data.hours.manege.some(r=>r.kind===0&&r.start===480&&r.end===1200));
+      assert.ok(data.events.some(e=>e.type==="cours"&&e.space==="manege"&&e.horse==="Alezan"&&e.start===900));
+      assert.ok(data.events.some(e=>e.type==="reserve"&&e.end===960));
+      assert.ok(!JSON.stringify(data).includes("@example.test"));
+    }finally{
+      await DB.prepare("DELETE FROM planning_tasks WHERE type='cours'").run();
+      await DB.prepare("DELETE FROM work_reservation_weeks WHERE week_start=?").bind(monday).run();
+    }
+  });
   const settings = {revision:0, duration:30, capacity:1, periods:[{day,start:"08:00",finish:"10:00"}]};
   const item = {activity:"longe",space:"manege",date,start:"08:00",finish:"08:30",horseId:1};
 
