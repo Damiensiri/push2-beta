@@ -143,6 +143,21 @@ export function listSpaceActivityBookings(db, activity, space, date) {
     .bind(activity, space, date).all();
 }
 
+// The kiosk agenda includes reservations even for horses outside the weekly task board.
+export async function kioskReservations(db,week) {
+  const {results}=await db.prepare(`
+    SELECT b.date,b.start,b.finish,b.activity,b.space,h.name AS horse
+    FROM activity_bookings b JOIN planning_horses h ON h.id=b.horse_id
+    WHERE b.date BETWEEN ?1 AND date(?1,'+6 days')
+    UNION ALL
+    SELECT b.date,b.start,b.finish,b.activity,b.space,h.name AS horse
+    FROM activity_booking_blocks b JOIN planning_tasks t ON t.id=b.planning_task_id
+    JOIN planning_horses h ON h.id=t.horse_id
+    WHERE b.date BETWEEN ?1 AND date(?1,'+6 days') AND t.source<>'client'
+    ORDER BY date,start,horse`).bind(week).all();
+  return results.map(row=>({...row,space:ACTIVITY_SPACES[row.space]}));
+}
+
 export async function loadPlanningActivityBookings(db, week, horseIds, now, staffLongeOnly = false) {
   const horseFilter=horseIds?.length?" AND b.horse_id IN (SELECT value FROM json_each(?))":"";
   const result=await db.prepare(`SELECT b.id,b.activity,b.space,b.date,b.start,b.finish,b.horse_id,
@@ -388,7 +403,7 @@ async function handleStaffActivity(request, url, env, context, now, reservation)
     }
     return fail("Le créneau ou le cheval n’est plus disponible.",409);
   }
-  if (activity === "longe") notifyPlanning();
+  notifyPlanning();
   return reply({id:booking.id},201);
 }
 
@@ -547,6 +562,7 @@ export async function handleActivityBookings(request, url, env, context) {
 
   if (cancellation && method === "DELETE") {
     const deleted = await cancelActivityBooking(env.DB, Number(cancellation[1]), viewer.id, now);
+    if (deleted) context.notifyPlanning();
     return deleted ? reply({deleted: true}) : fail("Cette réservation est introuvable ou a déjà commencé.", 404);
   }
 
@@ -633,6 +649,7 @@ export async function handleActivityBookings(request, url, env, context) {
     const booking = await insertActivityBooking(env.DB, {activity, space, date, start, finish, userId: viewer.id,
       horseId, now: now.iso, revision: day.revision, capacity: day.capacity, confirmationToken});
     if (booking) {
+      context.notifyPlanning();
       notifyBooking({activity,space:ACTIVITY_SPACES[space],date,start,finish,viewer,bookingId:booking.id,confirmationToken});
       return reply({id: booking.id}, 201);
     }

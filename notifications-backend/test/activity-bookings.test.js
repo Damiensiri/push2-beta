@@ -175,6 +175,13 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const loser = winner === "a" ? "b" : "a";
   const {id} = await attempts.find(row => row.status === 201).json();
   await Promise.all(waits);
+  const agendaPath="/api/planning?agenda=1&activityBookings=1&week="+reservationWeekStart(date);
+  const agenda=async()=> (await (await call(agendaPath,"tablet-fixture")).json()).activityReservations;
+  assert.equal((await call(agendaPath,winner)).status,401);
+  assert.deepEqual((await agenda()).filter(r=>r.date===date&&r.start==="08:00"),[
+    {date,start:"08:00",finish:"08:30",horse:winner==="a"?"Alezan":"Pie",activity:"longe",space:"Manège"}
+  ]);
+  assert.ok(planningBroadcasts.includes("planning"));
   const confirmations = emails.filter(({job})=>job.type==="activity_booking_confirmation");
   assert.equal(confirmations.length,1);
   assert.equal(confirmations[0].data.recipients[0].email,winner+"@example.test");
@@ -391,6 +398,7 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.deepEqual(results.map(result=>result.status).sort(),[201,409]);
   const {task:plannedLonge}=await results.find(result=>result.status===201).json();
   assert.equal(plannedLonge.longeSpace,"manege");
+  assert.equal((await agenda()).filter(r=>r.horse==="Tornado"&&r.date===date&&r.start===staffSlot.start).length,1);
   const taskBlock=await DB.prepare("SELECT id,planning_task_id FROM activity_booking_blocks WHERE planning_task_id=?").bind(plannedLonge.id).first();
   assert.equal(taskBlock.planning_task_id,plannedLonge.id);
   assert.equal(await DB.prepare("SELECT COUNT(*) AS n FROM planning_tasks WHERE type='longe'").first("n"),1);
@@ -475,6 +483,8 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   const createdLiberty = await call(staff,"admin-fixture","POST",liberty);
   assert.equal(createdLiberty.status,201);
   const {id:libertyId} = await createdLiberty.json();
+  const isLiberty=r=>r.date===date&&r.horse==="Tornado"&&r.activity==="liberte";
+  assert.ok((await agenda()).some(isLiberty));
   const listed = await (await call(management+"?space=manege&activity=liberte","admin-fixture")).json();
   assert.deepEqual(listed.entries.map(row=>[row.id,row.kind,row.activity]),[[libertyId,"booking","liberte"]]);
 
@@ -482,6 +492,7 @@ test("l’API bêta empêche les doubles prises, contrôle le cheval et applique
   assert.equal((await call(blocks,"a","POST",blockInput)).status,401);
   assert.equal((await call(blocks,"admin-fixture","POST",blockInput)).status,409);
   assert.equal((await staffCancel(libertyId)).status,200);
+  assert.ok(!(await agenda()).some(isLiberty));
   const listedSlots = await (await call(blocks+"?"+new URLSearchParams({activity:"longe",space:"manege",date}),"admin-fixture")).json();
   assert.ok(listedSlots.slots.some(row=>row.start==="17:00"));
   const blocked = await call(blocks,"admin-fixture","POST",blockInput);

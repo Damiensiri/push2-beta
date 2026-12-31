@@ -58,3 +58,39 @@
   .daily-layout .daily{grid-template-columns:1fr}
   .paddock-board{grid-template-columns:1fr;min-width:0}
 }
+
+/* Un seul panneau de réservations, sans colonnes vides. */
+.daily-layout.tasks-only{grid-template-columns:1fr}
+.tasks-only .daily{grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))}
+.daily-tasks-panel .panel-meta{margin-right:auto}
+.paddock-switch{border:1px solid #8ecae666;border-radius:11px;background:#8ecae616;color:#d4efff;min-height:40px;padding:6px 12px;font:700 .8rem Montserrat,system-ui;cursor:pointer}
+.paddock-switch[aria-pressed=true]{color:#102d38;background:#a5e3fc}
+.paddock-wrap{display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+.paddock-wrap .panel-heading{min-height:40px}
+.agenda-scroll{position:relative;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#8ecae655 transparent}
+.agenda-list{list-style:none;padding:0;margin:0 0 8px;display:grid;gap:6px}
+.agenda-row{--accent:#94d9ff;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:10px;border-radius:12px;border:1px solid #ffffff1a;border-left:4px solid var(--accent);background:#ffffff09}
+.agenda-longe{--accent:#ffd181}
+.agenda-liberte{--accent:#80ebba}
+.agenda-blocked{--accent:#ff969e}
+.agenda-time{font-variant-numeric:tabular-nums;font-weight:800;font-size:1rem}
+.agenda-row small{display:block;color:#b9cddd;font-weight:600;font-size:.78rem;margin-top:3px}
+.agenda-who{overflow-wrap:anywhere;font-size:.96rem}
+.agenda-kind{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);font-size:.77rem;font-weight:800;border-radius:8px;padding:6px 8px}
+@media(min-width:761px) and (max-width:1000px){
+  .daily-layout:not(.tasks-only){grid-template-columns:minmax(0,1fr) minmax(294px,40%)}
+  .daily-layout{height:100%;overflow:hidden;align-items:stretch}
+  .daily-tasks-panel{display:grid}
+  .daily-tasks-scroll{overflow:auto;padding-bottom:36px}
+  .daily-layout:not(.tasks-only) .daily,.paddock-board{grid-template-columns:1fr;min-width:0}
+  .task-scroll-cue{display:grid}
+  .daily-tasks-title{font-size:.83rem}
+  .daily-tasks-title .panel-icon{display:none}
+}
+@media(max-width:760px){
+  .paddock-wrap{grid-row:1;max-height:48vh}
+  .paddock-board{grid-template-columns:1fr;min-width:0}
+  .daily-tasks-title{font-size:.78rem}
+  .daily-tasks-title .panel-icon{display:none}
+  .panel-heading{flex-wrap:wrap}
+}

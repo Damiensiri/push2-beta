@@ -30,6 +30,9 @@ test('fondations chevaux sur D1 : migration, permissions, conservation, concurre
  await execute(DB,await read('0026_horse_health.sql'));
  await execute(DB,await read('0027_horse_health_osteopathy.sql'));
  await execute(DB,await read('0028_planning_pwa_visibility.sql'));
+ await execute(DB,await read('0036_activity_bookings.sql'));
+ await execute(DB,await read('0038_activity_booking_management.sql'));
+ await execute(DB,await read('0041_planning_longe_slot.sql'));
  const afterPlanning=(await DB.prepare('SELECT * FROM planning_tasks').all()).results;
  assert.deepEqual(afterPlanning.map(({source,created_by_user_id,pwa_visible,...row})=>row),before);
  assert.equal(afterPlanning[0].source,'backstage');assert.equal(afterPlanning[0].created_by_user_id,null);

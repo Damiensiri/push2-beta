@@ -1,6 +1,6 @@
 import {sendDocumentMail,resolveDocumentMail} from './horse-document-mail.js';
 import {loadTaskLongeBlock, loadTaskLongeSlots, programmedTaskLongeSpaces, taskLongeSlotConflict, unchangedTaskLongeBlock, validTaskLongeSpace, writeTaskLongeBlock} from "./planning-longe-slot.js";
-import {handleActivityBookings, hasActivityDateException, loadPlanningActivityBookings, resolveActivityCancellationMail, resolveActivityConfirmationMail, sendActivityConfirmationMail, slotsForDate} from "./activity-bookings.js";
+import {kioskReservations,handleActivityBookings, hasActivityDateException, loadPlanningActivityBookings, resolveActivityCancellationMail, resolveActivityConfirmationMail, sendActivityConfirmationMail, slotsForDate} from "./activity-bookings.js";
 import {isWorkReservationSpace,reservationWeekStart,validateWorkReservations,loadWorkReservationWeek,saveWorkReservationWeek,loadPublicWorkReservations,applyActiveWorkReservation} from "./work-reservations.js";
 import {handleHorseHealth,processHorseReminders,resolveHealthMail} from './horse-health.js';
 import {validateBookingHorses,bookingHorseInsert,bookingHorseOptions,bookingHorsesJson,paddockLabelSql} from './paddock-horses.js';
@@ -126,11 +126,12 @@ export default{
         await env.DB.prepare("UPDATE planning_kiosk_devices SET last_seen_at=?,updated_at=? WHERE id=?")
           .bind(new Date().toISOString(),new Date().toISOString(),device.id).run();
         const dates=Array.from({length:7},(_,index)=>addIsoDays(week,index));
-        const [planning,paddockHoursByDate]=await Promise.all([
+        const [planning,paddockHoursByDate,activityReservations]=await Promise.all([
           loadPlanning(env,week,false,null,env.ENVIRONMENT==="beta"&&url.searchParams.get("activityBookings")==="1"),
-          loadEffectivePaddockHoursForDates(env,dates)
+          loadEffectivePaddockHoursForDates(env,dates),
+          url.searchParams.get("agenda")==="1" ? kioskReservations(env.DB,week) : undefined
         ]);
-        return json({...planning,paddockHoursByDate},200,cors);
+        return json({...planning,paddockHoursByDate,activityReservations},200,{...cors,"cache-control":"private, no-store"});
       }
 
       const kioskTask=url.pathname.match(/^\/api\/planning\/tasks\/(\d+)\/complete$/);
